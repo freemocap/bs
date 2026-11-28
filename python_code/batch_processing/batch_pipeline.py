@@ -111,25 +111,35 @@ if __name__ == "__main__":
     # subset actually runs.
     session_manager = SessionManager()
 
-    failed_names = {
-        "session_2025-06-29_ferret_753_EyeCameras_P31_EO3",
-        "session_2026-03-12_ferret_407_P45_E12",
-        "session_2026-03-13_ferret_407_P46_E13",
+    to_process = {
+        # "ferret_416_P43_E4",
+        # "ferret_416_P44_E5",
+        # "ferret_416_P45_E6",
+        "ferret_403_P46_E4",
+        "ferret_403_P47_E5",
+        "ferret_403_P49_E7",
+        "ferret_411_P45_E4",
+        "ferret_411_P46_E5",
+        "ferret_411_P47_E6",
     }
-    # recordings = session_manager.to_recordings(
-    #     [entry for entry in session_manager.all() if entry.name in failed_names]
-    # )
+    recordings = session_manager.to_recordings(
+        [entry for entry in session_manager.all() if entry.name.endswith(tuple(to_process))]  
+    )
     # recordings = session_manager.to_recordings(session_manager.all())
-    # recordings = session_manager.to_recordings(session_manager.by_animal("407"))
+    # 
+    # recordings = session_manager.to_recordings(session_manager.by_animal("416"))
     # recordings = session_manager.not_processed_through(PipelineStep.GAZE_POST_PROCESSED)
-
-    recordings = session_manager.to_recordings(session_manager.by_animal_prefix("7"))
+    # mgr = SessionManager()
+    # prefix_matches = {e.name for e in mgr.by_animal_prefix("7")}
+    # stage_matches = mgr.by_day_label_range("EO7", "EO99")  # "EO7 or above"
+    # results = [e for e in stage_matches if e.name in prefix_matches]
+    # recordings = mgr.to_recordings(results)
 
     batch_full_pipeline(
         recordings=recordings,
         overwrite_synchronization=False,
         overwrite_calibration=False,
-        overwrite_dlc=False,
+        overwrite_dlc=True,
         overwrite_triangulation=True,
         overwrite_eye_postprocessing=True,
         overwrite_skull_postprocessing=True,
