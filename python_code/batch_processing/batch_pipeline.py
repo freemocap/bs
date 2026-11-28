@@ -112,18 +112,42 @@ if __name__ == "__main__":
     session_manager = SessionManager()
 
     to_process = {
+        # PR #42 re-run: failed on missing calibration pins (fixed in sessions.yaml)
+        "session_2025-06-28_ferret_753_EyeCameras_P30_EO2",
+        "session_2025-06-28_ferret_757_EyeCameras_P30_EO2",
+        "session_2025-06-29_ferret_753_EyeCameras_P31_EO3",
+        "session_2025-06-29_ferret_757_EyeCameras_P31_EO3__1",
+        "session_2025-07-01_ferret_753_EyeCameras_P33_EO5",
+        "session_2025-07-01_ferret_757_EyeCameras_P33_EO5",
+        "session_2025-07-01_ferret_757_EyeCameras_P33_EO5__2",
+        "session_2025-07-03_ferret_753_EyeCameras_P35_EO7",
+        "session_2025-07-03_ferret_757_EyeCameras_P35_EO7",
+        "session_2025-07-05_ferret_753_EyeCameras_P37_EO9",
+        "session_2025-07-05_ferret_757_EyeCameras_P37_EO9",
+        "session_2025-07-07_ferret_753_EyeCameras_P39_E11",
+        "session_2025-07-07_ferret_757_EyeCameras_P39_E11",
+        "session_2025-07-09_ferret_753_EyeCameras_P41_E13",
+        "session_2025-07-09_ferret_757_EyeCameras_P41_E13",
+        "session_2025-07-11_ferret_757_EyeCamera_P43_E15__1",
+        # PR #42 re-run: dlc_to_3d failed for an unknown reason (pins are valid)
+        "session_2025-10-13_ferret_420_E04",
+        "session_2025-10-14_ferret_402_E05",
+        # Pre-existing "Time ranges do not overlap" failures
+        # "session_2026-03-12_ferret_407_P45_E12",
+        # "session_2026-03-13_ferret_407_P46_E13",
+        # Previous selection from more_pc_updates
         # "ferret_416_P43_E4",
         # "ferret_416_P44_E5",
         # "ferret_416_P45_E6",
-        "ferret_403_P46_E4",
-        "ferret_403_P47_E5",
-        "ferret_403_P49_E7",
-        "ferret_411_P45_E4",
-        "ferret_411_P46_E5",
-        "ferret_411_P47_E6",
+        # "ferret_403_P46_E4",
+        # "ferret_403_P47_E5",
+        # "ferret_403_P49_E7",
+        # "ferret_411_P45_E4",
+        # "ferret_411_P46_E5",
+        # "ferret_411_P47_E6",
     }
     recordings = session_manager.to_recordings(
-        [entry for entry in session_manager.all() if entry.name.endswith(tuple(to_process))]  
+        [entry for entry in session_manager.all() if entry.name.endswith(tuple(to_process))]
     )
     # recordings = session_manager.to_recordings(session_manager.all())
     # 
@@ -139,7 +163,7 @@ if __name__ == "__main__":
         recordings=recordings,
         overwrite_synchronization=False,
         overwrite_calibration=False,
-        overwrite_dlc=True,
+        overwrite_dlc=False,
         overwrite_triangulation=True,
         overwrite_eye_postprocessing=True,
         overwrite_skull_postprocessing=True,
