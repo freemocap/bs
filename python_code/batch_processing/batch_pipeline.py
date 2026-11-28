@@ -5,11 +5,37 @@ Each recording can specify its own calibration toml path, or None to let
 the pipeline locate it automatically.
 """
 from pathlib import Path
+import subprocess
 import time
+import traceback
 
 from python_code.batch_processing.full_pipeline import full_pipeline
 from python_code.batch_processing.session_manager import SessionManager
 from python_code.utilities.folder_utilities.recording_folder import PipelineStep
+
+FAILURE_OUTPUT_TAIL_LINES = 25
+
+
+def _recording_label(recording_folder_path: Path) -> str:
+    """Session name, plus clip name for clips: 'full_recording' alone says nothing."""
+    if recording_folder_path.name == "full_recording":
+        return recording_folder_path.parent.name
+    if recording_folder_path.parent.name == "clips":
+        return f"{recording_folder_path.parent.parent.name}/{recording_folder_path.name}"
+    return recording_folder_path.name
+
+
+def _describe_failure(error: Exception) -> str:
+    if isinstance(error, subprocess.CalledProcessError):
+        lines = [f"CalledProcessError: {' '.join(map(str, error.cmd))} exited with status {error.returncode}"]
+        if error.output:
+            # Drop progress-bar redraws so only the final state of each line remains
+            output_lines = [line.rsplit("\r", 1)[-1] for line in error.output.replace("\r\n", "\n").split("\n")]
+            output_lines = [line for line in output_lines if line.strip()]
+            lines.append(f"last {FAILURE_OUTPUT_TAIL_LINES} lines of its output:")
+            lines += [f"| {line}" for line in output_lines[-FAILURE_OUTPUT_TAIL_LINES:]]
+        return "\n".join(lines)
+    return "".join(traceback.format_exception(error)).rstrip()
 
 
 def batch_full_pipeline(
@@ -61,21 +87,22 @@ def batch_full_pipeline(
             )
         except Exception as e:
             failures[recording_folder_path] = e
-            print(f"ERROR processing {recording_folder_path}: {e}")
+            print(f"ERROR processing {recording_folder_path}:\n{_describe_failure(e)}")
         batch_timings[recording_folder_path] = time.perf_counter() - t0
 
     print(f"\n{'=' * 60}")
     print("=== Batch Summary ===")
     for path, elapsed in batch_timings.items():
         status = "FAILED" if path in failures else "OK"
-        print(f"  [{status}] {path.name}: {elapsed:.1f}s")
+        print(f"  [{status}] {_recording_label(path)}: {elapsed:.1f}s")
     print("  ---")
     print(f"  Total: {sum(batch_timings.values()):.1f}s")
     if failures:
         print(f"\n=== Failures ({len(failures)}) ===")
         for path, error in failures.items():
-            print(f"  {path}:")
-            print(f"    {type(error).__name__}: {error}")
+            print(f"\n  {_recording_label(path)}:")
+            for line in _describe_failure(error).splitlines():
+                print(f"    {line}")
 
 
 if __name__ == "__main__":

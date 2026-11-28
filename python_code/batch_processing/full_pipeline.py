@@ -26,6 +26,7 @@ from python_code.utilities.processing_metadata import describe_calibration_file,
 HEAD_DLC_ITERATION = 18
 EYE_DLC_ITERATION = 39
 TOY_DLC_ITERATION = 10
+SUBPROCESS_OUTPUT_TAIL_BYTES = 8192
 
 
 def _read_dlc_iteration(dlc_output_folder: Path | None) -> int | None:
@@ -69,6 +70,7 @@ def _run_subprocess_streaming(command_list: list, clean_env: dict, use_pty: bool
                  progress-bar libraries in single-line overwrite mode (\\r) instead
                  of printing every update as a new line.
     """
+    output_tail = bytearray()
     if use_pty and sys.platform != "win32":
         import pty
         import fcntl
@@ -99,6 +101,8 @@ def _run_subprocess_streaming(command_list: list, clean_env: dict, use_pty: bool
                         break
                     sys.stdout.buffer.write(data)
                     sys.stdout.flush()
+                    output_tail.extend(data)
+                    del output_tail[:-SUBPROCESS_OUTPUT_TAIL_BYTES]
                 except OSError:
                     # Raised when the slave end is closed (process exited)
                     break
@@ -116,10 +120,18 @@ def _run_subprocess_streaming(command_list: list, clean_env: dict, use_pty: bool
         for line in process.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
+            output_tail.extend(line.encode())
+            del output_tail[:-SUBPROCESS_OUTPUT_TAIL_BYTES]
 
     process.wait()
     if process.returncode != 0:
-        raise subprocess.CalledProcessError(process.returncode, command_list[0])
+        # Keep the end of the child's output on the exception so batch summaries
+        # can show why it failed, not just the exit status.
+        raise subprocess.CalledProcessError(
+            process.returncode,
+            [str(part) for part in command_list[:2]],
+            output=output_tail.decode(errors="replace"),
+        )
 
 
 def run_skellyclicker_subprocess(
