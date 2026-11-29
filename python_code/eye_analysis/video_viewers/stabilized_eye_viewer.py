@@ -157,7 +157,9 @@ class StabilizedEyeViewer(EyeVideoDataViewer):
             compute_spatial_correction_parameters(
                 stabilize_on=eye_video_data.dataset.trajectories["tear_duct"].cleaned.data,
                 align_to=eye_video_data.dataset.trajectories["outer_eye"].cleaned.data,
-                center_on=pupil_center_median_trajectory
+                center_on=pupil_center_median_trajectory,
+                # Match align_eye_dataset: left eye outer_eye at +X, right eye outer_eye at -X
+                target_angle=np.pi if eye_video_data.eye_type == EyeType.RIGHT else 0.0,
             )
         )
 
@@ -357,7 +359,13 @@ class StabilizedEyeViewer(EyeVideoDataViewer):
         # Axis length
         axis_len: int = 100
 
-        # X-axis (lateral-nasal): red
+        # Outer eye (lateral) is at +X for the left eye and -X for the right eye
+        if self.dataset.eye_type == EyeType.RIGHT:
+            positive_x_label, negative_x_label = "Nasal (+X)", "Lateral (-X)"
+        else:
+            positive_x_label, negative_x_label = "Lateral (+X)", "Nasal (-X)"
+
+        # +X axis: red
         cv2.arrowedLine(
             img=canvas_out,
             pt1=tuple(origin),
@@ -368,7 +376,7 @@ class StabilizedEyeViewer(EyeVideoDataViewer):
         )
         cv2.putText(
             img=canvas_out,
-            text="Lateral (+X)",
+            text=positive_x_label,
             org=(int(origin[0] + axis_len + 10), int(origin[1] + 5)),
             fontFace=cv2.FONT_HERSHEY_SIMPLEX,
             fontScale=0.5,
@@ -376,7 +384,7 @@ class StabilizedEyeViewer(EyeVideoDataViewer):
             thickness=1
         )
 
-        # -X direction (nasal)
+        # -X direction: dark red
         cv2.arrowedLine(
             img=canvas_out,
             pt1=tuple(origin),
@@ -387,7 +395,7 @@ class StabilizedEyeViewer(EyeVideoDataViewer):
         )
         cv2.putText(
             img=canvas_out,
-            text="Nasal (-X)",
+            text=negative_x_label,
             org=(int(origin[0] - axis_len - 100), int(origin[1] + 5)),
             fontFace=cv2.FONT_HERSHEY_SIMPLEX,
             fontScale=0.5,
