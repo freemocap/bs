@@ -17,6 +17,8 @@ import time
 from pydantic import BaseModel, ConfigDict
 
 from python_code.batch_processing.postprocess_recording import process_recording
+from python_code.calibration_qc.calibration_quality import compute_calibration_quality
+from python_code.calibration_qc.run_calibration_qc import write_quality_to_toml
 from python_code.batch_processing.session_manager import SessionManager
 from python_code.cameras.postprocess import postprocess
 from python_code.utilities.folder_utilities.recording_folder import RecordingFolder
@@ -50,6 +52,24 @@ def _lookup_pinned_calibration(recording_name: str) -> Path | None:
         return None
     matches = [entry for entry in session_manager.all() if entry.name == recording_name]
     return matches[0].calibration_toml_path if matches else None
+
+
+def _run_calibration_qc(calibration_toml_path: Path | None) -> None:
+    """Write single-calibration quality metrics into the toml. Never fails the pipeline.
+    Drift against other calibrations needs the whole set: run python_code.calibration_qc.run_calibration_qc."""
+    if calibration_toml_path is None:
+        return
+    try:
+        quality = compute_calibration_quality(calibration_toml_path)
+        write_quality_to_toml(calibration_toml_path, quality)
+        if quality.reprojection_error_px_median is not None:
+            print(f"Calibration QC: reprojection error median {quality.reprojection_error_px_median:.2f} px")
+        if quality.board_edge_scale_error_pct is not None:
+            print(f"Calibration QC: board scale error {quality.board_edge_scale_error_pct:+.2f}%")
+        for flag in quality.flags:
+            print(f"  CALIBRATION QC WARNING: {flag}")
+    except Exception as e:
+        print(f"Calibration QC failed (continuing): {e}")
 
 
 def _dlc_metadata_is_outdated(dlc_output_folder: Path | None, required_iteration: int) -> bool:
@@ -319,6 +339,8 @@ def full_pipeline(
     recording_folder.check_calibration()
     if timings["Calibration"] is not None:
         fresh_calibration_toml_path = recording_folder.calibration_toml_path
+        # Before describe_calibration_file, so the recorded hash includes the quality section.
+        _run_calibration_qc(fresh_calibration_toml_path)
         write_step_metadata(
             recording_folder.processing_metadata_path,
             step="calibration",

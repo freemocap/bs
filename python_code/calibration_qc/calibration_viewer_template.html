@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calibration camera positions</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f5f5f3;
+    --surface-1: #fcfcfb;
+    --border: #e2e1dc;
+    --grid: #ebeae6;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #7a7973;
+    --mark-muted: #a8a7a0;
+    --selected: #2a78d6;
+    --selected-wash: #e6effb;
+    --status-serious: #ec835a;
+    --status-good: #0ca30c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #121211;
+      --surface-1: #1a1a19;
+      --border: #33332f;
+      --grid: #2a2a27;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #8f8e86;
+      --mark-muted: #5f5e58;
+      --selected: #3987e5;
+      --selected-wash: #1d2a3b;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-0: #121211; --surface-1: #1a1a19; --border: #33332f; --grid: #2a2a27;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86;
+    --mark-muted: #5f5e58; --selected: #3987e5; --selected-wash: #1d2a3b;
+  }
+  html, body { margin: 0; }
+  .viz-root {
+    background: var(--surface-0); color: var(--text-primary); min-height: 100vh;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px 24px 40px; box-sizing: border-box;
+  }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
+  .subtitle { color: var(--text-secondary); margin: 0 0 16px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .segmented button { border: 0; background: var(--surface-1); color: var(--text-secondary); padding: 6px 12px; font: inherit; cursor: pointer; }
+  .segmented button[aria-pressed="true"] { background: var(--selected-wash); color: var(--text-primary); font-weight: 600; }
+  select, .clear { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+  .clear { cursor: pointer; }
+  .frame-note { color: var(--text-muted); font-size: 13px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr); gap: 12px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  #plot3d { height: 620px; }
+  .card h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--text-secondary); font-size: 13px; margin-top: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .swatch.diamond { border-radius: 1px; transform: rotate(45deg); width: 9px; height: 9px; }
+  .detail-empty { color: var(--text-muted); }
+  .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 8px; }
+  .detail dt { color: var(--text-secondary); }
+  .detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .detail ul { margin: 4px 0 0; padding-left: 18px; }
+  .detail li { margin-bottom: 3px; overflow-wrap: anywhere; }
+  .detail { min-width: 0; }
+  .path { color: var(--text-muted); font-size: 12px; word-break: break-all; }
+  .strips { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 12px; }
+  @media (max-width: 1000px) { .strips { grid-template-columns: 1fr; } }
+  .strip { height: 260px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 13px; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--surface-0); }
+  tbody tr.selected { background: var(--selected-wash); }
+  .status-warn { color: var(--text-primary); }
+  .status-warn::before { content: "⚠ "; color: var(--status-serious); }
+  .status-ok::before { content: "✓ "; color: var(--status-good); }
+  .table-wrap { overflow-x: auto; margin-top: 12px; }
+</style>
+<script>/*__PLOTLY_JS__*/</script>
+</head>
+<body>
+<div class="viz-root">
+  <h1>Calibration camera positions</h1>
+  <p class="subtitle" id="subtitle"></p>
+
+  <div class="controls">
+    <div class="segmented" role="group" aria-label="Coordinate frame">
+      <button data-frame="aligned" aria-pressed="true">Aligned to consensus rig</button>
+      <button data-frame="raw" aria-pressed="false">Each calibration's world frame</button>
+    </div>
+    <label>Highlight <select id="select"><option value="">— none —</option></select></label>
+    <button class="clear" id="clear">Clear</button>
+    <span class="frame-note" id="frame-note"></span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div id="plot3d"></div>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--mark-muted)"></i>All calibrations</span>
+        <span><i class="swatch" style="background:var(--selected)"></i>Highlighted calibration</span>
+        <span><i class="swatch diamond" style="background:var(--status-serious)"></i>⚠ Camera with a QC warning</span>
+        <span id="legend-consensus"><i class="swatch" style="border:2px solid var(--text-secondary);width:7px;height:7px"></i>Consensus rig</span>
+      </div>
+    </div>
+    <div class="card detail" id="detail"></div>
+  </div>
+
+  <div class="strips" id="strips">
+    <div class="card"><h2>Position drift from consensus (mm)</h2><div class="strip" id="strip-position"></div></div>
+    <div class="card"><h2>Rotation drift from consensus (deg)</h2><div class="strip" id="strip-rotation"></div></div>
+    <div class="card"><h2>Focal length vs camera median (%)</h2><div class="strip" id="strip-focal"></div></div>
+  </div>
+
+  <div class="card table-wrap">
+    <table>
+      <thead><tr id="table-head"></tr></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const state = { frame: "aligned", selected: null, sortKey: "session", sortAsc: true };
+
+const fmt = (v, digits = 2, suffix = "") => (v === null || v === undefined) ? "–" : `${v.toFixed(digits)}${suffix}`;
+const signed = (v, digits = 2, suffix = "") => (v === null || v === undefined) ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(digits)}${suffix}`;
+const maxOf = (cal, key) => {
+  const values = cal.cameras.map(c => c[key]).filter(v => v !== null && v !== undefined).map(Math.abs);
+  return values.length ? Math.max(...values) : null;
+};
+const css = name => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim();
+const escapeHtml = s => s.replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+function palette() {
+  return {
+    surface: css("--surface-1"), grid: css("--grid"), text: css("--text-primary"), text2: css("--text-secondary"),
+    muted: css("--text-muted"), mark: css("--mark-muted"), selected: css("--selected"), serious: css("--status-serious"),
+  };
+}
+
+function cameraHover(cal, cam) {
+  const lines = [
+    `<b>${cam.id}</b> · ${cal.session}`,
+    `reprojection median ${fmt(cam.reprojection_median)} px, p95 ${fmt(cam.reprojection_p95)} px`,
+  ];
+  if (DATA.drift_available) {
+    lines.push(`drift ${fmt(cam.drift_position_mm, 1)} mm, ${fmt(cam.drift_rotation_deg, 2)}°, focal ${signed(cam.drift_focal_pct, 1)}%`);
+  }
+  cam.flags.forEach(f => lines.push(`⚠ ${f.slice(cam.id.length + 2)}`));
+  return lines.join("<br>");
+}
+
+// ---------- 3D view ----------
+function build3d() {
+  const p = palette();
+  const frame = state.frame;
+  const traces = [];
+  const otherLines = { x: [], y: [], z: [] };
+  const plain = { x: [], y: [], z: [], text: [], customdata: [] };
+  const flagged = { x: [], y: [], z: [], text: [], customdata: [] };
+  const selectedLines = { x: [], y: [], z: [] };
+  const selectedPoints = { x: [], y: [], z: [], text: [], customdata: [], symbol: [] };
+
+  DATA.calibrations.forEach((cal, index) => {
+    const isSelected = index === state.selected;
+    cal.cameras.forEach(cam => {
+      const pose = cam[frame];
+      const lines = isSelected ? selectedLines : otherLines;
+      pose.frustum.forEach(pt => {
+        lines.x.push(pt ? pt[0] : null); lines.y.push(pt ? pt[1] : null); lines.z.push(pt ? pt[2] : null);
+      });
+      const target = isSelected ? selectedPoints : (cam.flags.length ? flagged : plain);
+      target.x.push(pose.center[0]); target.y.push(pose.center[1]); target.z.push(pose.center[2]);
+      target.text.push(cameraHover(cal, cam)); target.customdata.push(index);
+      if (isSelected) target.symbol.push(cam.flags.length ? "diamond" : "circle");
+    });
+  });
+
+  const hover = { hovertemplate: "%{text}<extra></extra>", hoverlabel: { bgcolor: p.surface, font: { color: p.text } } };
+  traces.push({ type: "scatter3d", mode: "lines", ...otherLines, line: { color: p.mark, width: 1 }, opacity: 0.45, hoverinfo: "skip", showlegend: false });
+  traces.push({ type: "scatter3d", mode: "markers", ...plain, marker: { size: 4, color: p.mark, line: { width: 0 } }, ...hover, showlegend: false });
+  traces.push({ type: "scatter3d", mode: "markers", ...flagged, marker: { size: 6, color: p.serious, symbol: "diamond", line: { width: 0 } }, ...hover, showlegend: false });
+
+  if (frame === "aligned") {
+    const c = DATA.consensus;
+    const cx = [], cy = [], cz = [];
+    c.forEach(cam => (cam.frustum || []).forEach(pt => { cx.push(pt ? pt[0] : null); cy.push(pt ? pt[1] : null); cz.push(pt ? pt[2] : null); }));
+    traces.push({ type: "scatter3d", mode: "lines", x: cx, y: cy, z: cz, line: { color: p.text2, width: 2, dash: "dot" }, hoverinfo: "skip", showlegend: false });
+  }
+  // direct camera labels at the cluster (consensus position when aligned, median raw position otherwise)
+  const labels = { x: [], y: [], z: [], text: [] };
+  DATA.consensus.forEach(cam => {
+    let center = cam.center;
+    if (frame === "raw") {
+      const pts = DATA.calibrations.flatMap(cal => cal.cameras.filter(c => c.id === cam.id).map(c => c.raw.center));
+      center = [0, 1, 2].map(i => { const v = pts.map(pt => pt[i]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; });
+    }
+    labels.x.push(center[0]); labels.y.push(center[1]); labels.z.push(center[2]); labels.text.push(cam.id);
+  });
+  traces.push({ type: "scatter3d", mode: "text", ...labels, textposition: "top center", textfont: { color: p.text2, size: 12 }, hoverinfo: "skip", showlegend: false });
+
+  traces.push({ type: "scatter3d", mode: "lines", ...selectedLines, line: { color: p.selected, width: 4 }, hoverinfo: "skip", showlegend: false });
+  traces.push({ type: "scatter3d", mode: "markers", x: selectedPoints.x, y: selectedPoints.y, z: selectedPoints.z,
+    text: selectedPoints.text, customdata: selectedPoints.customdata,
+    marker: { size: 7, color: p.selected, symbol: selectedPoints.symbol, line: { width: 0 } }, ...hover, showlegend: false });
+
+  // world origin axes (charuco board position in the groundplane step)
+  const axisLength = 150;
+  traces.push({ type: "scatter3d", mode: "lines+text",
+    x: [0, axisLength, null, 0, 0, null, 0, 0], y: [0, 0, null, 0, axisLength, null, 0, 0], z: [0, 0, null, 0, 0, null, 0, axisLength],
+    text: ["", "x", "", "", "y", "", "", "z"], textfont: { color: p.muted, size: 11 },
+    line: { color: p.muted, width: 2 }, hoverinfo: "skip", showlegend: false });
+
+  const axis = title => ({ title: { text: title, font: { color: p.text2, size: 12 } }, color: p.muted, gridcolor: p.grid,
+    zerolinecolor: p.grid, backgroundcolor: p.surface, showbackground: false, tickfont: { color: p.muted, size: 10 } });
+  const layout = {
+    paper_bgcolor: p.surface, plot_bgcolor: p.surface, margin: { l: 0, r: 0, t: 0, b: 0 }, uirevision: "keep",
+    scene: { xaxis: axis("x (mm)"), yaxis: axis("y (mm)"), zaxis: axis("z (mm)"), aspectmode: "data", uirevision: "keep" },
+  };
+  Plotly.react("plot3d", traces, layout, { displaylogo: false, responsive: true });
+}
+
+// ---------- drift strips ----------
+function buildStrip(divId, key, unit, digits) {
+  const p = palette();
+  const cameraIds = DATA.consensus.map(c => c.id);
+  const groups = { plain: [], flagged: [], selected: [] };
+  DATA.calibrations.forEach((cal, index) => {
+    cal.cameras.forEach(cam => {
+      if (cam[key] === null || cam[key] === undefined) return;
+      const group = index === state.selected ? "selected" : (cam.flags.length ? "flagged" : "plain");
+      // deterministic jitter so dots for the same camera don't stack exactly
+      const jitter = (((index * 9301 + 49297) % 233280) / 233280 - 0.5) * 0.4;
+      groups[group].push({ x: cameraIds.indexOf(cam.id) + jitter, y: cam[key], index,
+        text: `<b>${cam.id}</b> · ${cal.session}<br>${signed(cam[key], digits)} ${unit}${cam.flags.length ? "<br>⚠ " + cam.flags.map(f => f.slice(cam.id.length + 2)).join("<br>⚠ ") : ""}` });
+    });
+  });
+  const trace = (points, color, size, symbol) => ({
+    type: "scatter", mode: "markers", x: points.map(d => d.x), y: points.map(d => d.y), text: points.map(d => d.text),
+    customdata: points.map(d => d.index), hovertemplate: "%{text}<extra></extra>",
+    hoverlabel: { bgcolor: p.surface, font: { color: p.text } },
+    marker: { color, size, symbol, line: { color: p.surface, width: 2 } }, showlegend: false,
+  });
+  const traces = [
+    trace(groups.plain, p.mark, 9, "circle"),
+    trace(groups.flagged, p.serious, 11, "diamond"),
+    trace(groups.selected, p.selected, 12, groups.selected.map(d => DATA.calibrations[d.index].cameras.find(c => c.id === cameraIds[Math.round(d.x)])?.flags.length ? "diamond" : "circle")),
+  ];
+  const layout = {
+    paper_bgcolor: p.surface, plot_bgcolor: p.surface, margin: { l: 44, r: 8, t: 4, b: 36 }, font: { color: p.text2, size: 11 },
+    xaxis: { tickvals: cameraIds.map((_, i) => i), ticktext: cameraIds, range: [-0.6, cameraIds.length - 0.4], showgrid: false, zeroline: false, color: p.muted },
+    yaxis: { gridcolor: p.grid, zerolinecolor: p.text2, zerolinewidth: 1, color: p.muted, rangemode: key === "drift_focal_pct" ? "normal" : "tozero" },
+    hovermode: "closest",
+  };
+  Plotly.react(divId, traces, layout, { displaylogo: false, responsive: true, displayModeBar: false });
+}
+
+function buildStrips() {
+  document.getElementById("strips").style.display = DATA.drift_available ? "" : "none";
+  if (!DATA.drift_available) return;
+  buildStrip("strip-position", "drift_position_mm", "mm", 1);
+  buildStrip("strip-rotation", "drift_rotation_deg", "deg", 2);
+  buildStrip("strip-focal", "drift_focal_pct", "%", 1);
+}
+
+// ---------- detail panel ----------
+function buildDetail() {
+  const el = document.getElementById("detail");
+  if (state.selected === null) {
+    el.innerHTML = `<h2>Details</h2><p class="detail-empty">Click a camera, a dot, or a table row to highlight a calibration.</p>`;
+    return;
+  }
+  const cal = DATA.calibrations[state.selected];
+  const flags = cal.flags.length
+    ? `<ul>${cal.flags.map(f => `<li class="status-warn">${escapeHtml(f)}</li>`).join("")}</ul>`
+    : `<p class="status-ok">No QC warnings</p>`;
+  el.innerHTML = `
+    <h2>${escapeHtml(cal.session)}</h2>
+    <dl>
+      <dt>Calibrated</dt><dd>${escapeHtml(cal.date_time_calibrated || "–")}</dd>
+      <dt>Reprojection median</dt><dd>${fmt(cal.reprojection_median, 2, " px")}</dd>
+      <dt>Board scale error</dt><dd>${signed(cal.board_scale_pct, 2, "%")}</dd>
+      <dt>Max position drift</dt><dd>${fmt(maxOf(cal, "drift_position_mm"), 1, " mm")}</dd>
+      <dt>Max rotation drift</dt><dd>${fmt(maxOf(cal, "drift_rotation_deg"), 2, "°")}</dd>
+    </dl>
+    <h2>QC warnings</h2>${flags}
+    <p class="path">${escapeHtml(cal.toml_path)}</p>`;
+}
+
+// ---------- table ----------
+const COLUMNS = [
+  { key: "status", label: "Status", value: cal => cal.flags.length },
+  { key: "session", label: "Session", value: cal => cal.session },
+  { key: "date", label: "Calibrated", value: cal => cal.date_time_calibrated || "" },
+  { key: "reproj", label: "Reproj. median (px)", num: true, value: cal => cal.reprojection_median, show: v => fmt(v) },
+  { key: "board", label: "Board scale (%)", num: true, value: cal => cal.board_scale_pct, show: v => signed(v) },
+  { key: "pos", label: "Max drift (mm)", num: true, value: cal => maxOf(cal, "drift_position_mm"), show: v => fmt(v, 1) },
+  { key: "rot", label: "Max drift (°)", num: true, value: cal => maxOf(cal, "drift_rotation_deg"), show: v => fmt(v, 2) },
+];
+
+function buildTable() {
+  document.getElementById("table-head").innerHTML = COLUMNS.map(col =>
+    `<th class="${col.num ? "num" : ""}" data-key="${col.key}">${col.label}${state.sortKey === col.key ? (state.sortAsc ? " ▲" : " ▼") : ""}</th>`).join("");
+  const column = COLUMNS.find(col => col.key === state.sortKey);
+  const order = DATA.calibrations.map((_, i) => i).sort((a, b) => {
+    const va = column.value(DATA.calibrations[a]), vb = column.value(DATA.calibrations[b]);
+    if (va === null) return 1; if (vb === null) return -1;
+    return (va < vb ? -1 : va > vb ? 1 : 0) * (state.sortAsc ? 1 : -1);
+  });
+  document.getElementById("table-body").innerHTML = order.map(i => {
+    const cal = DATA.calibrations[i];
+    const cells = COLUMNS.map(col => {
+      if (col.key === "status") {
+        return cal.flags.length ? `<td class="status-warn">${cal.flags.length} warning${cal.flags.length > 1 ? "s" : ""}</td>` : `<td class="status-ok">OK</td>`;
+      }
+      const v = col.value(cal);
+      return `<td class="${col.num ? "num" : ""}">${col.show ? col.show(v) : escapeHtml(String(v || "–"))}</td>`;
+    }).join("");
+    return `<tr data-index="${i}" class="${i === state.selected ? "selected" : ""}">${cells}</tr>`;
+  }).join("");
+}
+
+// ---------- wiring ----------
+function select(index) {
+  state.selected = (index === null || index === state.selected) ? null : index;
+  document.getElementById("select").value = state.selected === null ? "" : String(state.selected);
+  render();
+}
+
+function render() {
+  document.querySelectorAll(".segmented button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.frame === state.frame)));
+  document.getElementById("legend-consensus").style.display = state.frame === "aligned" ? "" : "none";
+  document.getElementById("frame-note").textContent = state.frame === "aligned"
+    ? "Each calibration rigidly aligned onto the consensus rig: spread is real rig change (or calibration error)."
+    : "Raw world frames: spread also includes where the charuco board lay for the groundplane.";
+  build3d(); buildStrips(); buildDetail(); buildTable();
+}
+
+function init() {
+  const nFlagged = DATA.calibrations.filter(c => c.flags.length).length;
+  document.getElementById("subtitle").textContent =
+    `${DATA.calibrations.length} calibration file(s), ${DATA.n_distinct} distinct · ${nFlagged} with QC warnings · generated ${DATA.generated_at}` +
+    (DATA.drift_available ? "" : " · drift needs ≥ 3 distinct calibrations");
+  const selectEl = document.getElementById("select");
+  DATA.calibrations.forEach((cal, i) => selectEl.add(new Option(`${cal.flags.length ? "⚠ " : ""}${cal.session}`, String(i))));
+  selectEl.addEventListener("change", e => { state.selected = null; select(e.target.value === "" ? null : Number(e.target.value)); });
+  document.getElementById("clear").addEventListener("click", () => select(null));
+  document.querySelectorAll(".segmented button").forEach(b => b.addEventListener("click", () => { state.frame = b.dataset.frame; render(); }));
+  document.getElementById("table-head").addEventListener("click", e => {
+    const key = e.target.closest("th")?.dataset.key; if (!key) return;
+    state.sortAsc = state.sortKey === key ? !state.sortAsc : true; state.sortKey = key; buildTable();
+  });
+  document.getElementById("table-body").addEventListener("click", e => {
+    const row = e.target.closest("tr"); if (row) select(Number(row.dataset.index));
+  });
+  render();
+  ["plot3d", "strip-position", "strip-rotation", "strip-focal"].forEach(id =>
+    document.getElementById(id).on("plotly_click", ev => {
+      const point = ev.points.find(pt => pt.customdata !== undefined);
+      if (point) select(point.customdata);
+    }));
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+}
+init();
+</script>
+</body>
+</html>
