@@ -262,9 +262,11 @@ def pixels_to_tangent_plane_3d(
     This is appropriate for socket landmarks (tear_duct, outer_eye) which are
     on the eyelids/socket, not on the eyeball itself.
 
-    IMPORTANT - Image coordinate flips:
-    - X is flipped: camera sees a mirror image (subject's left is on right of image)
-    - Y is flipped: Y increases downward in images, but +Y is "up" in 3D space
+    No axis flips are applied: the output keeps image axes (+X right, +Y down,
+    +Z away from the camera). Anatomical "up" is not taken from the sign of
+    pixel Y; process_ferret_eye_data derives it from the rest gaze and the
+    tear_duct -> outer_eye vector. That is correct for a direct (non-mirrored)
+    view of the eye; a mirrored image would flip elevation and torsion.
     """
     original_shape = points_px.shape
     points_flat = points_px.reshape(-1, 2)
