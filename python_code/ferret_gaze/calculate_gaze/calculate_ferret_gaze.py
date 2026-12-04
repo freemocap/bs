@@ -13,6 +13,13 @@ Socket mounting (eye rest frame in skull coordinates):
     Eyes are oriented 47.5° from skull +X (nose) in the horizontal plane and 45° above
     horizontal. Gaze basis vectors are derived analytically from these angles.
 
+Optical vs visual axis (angle kappa):
+    The eyeball orientation (and the gaze quaternion) tracks the OPTICAL axis (+Z of the
+    eye frame). Gaze outputs follow the VISUAL axis, a fixed direction in the eye frame
+    rotated KAPPA_NASAL_DEG toward the nose and KAPPA_ELEVATION_DEG up/down from +Z. It is
+    stored as the `gaze_target` keypoint of the gaze reference geometry; the optical axis
+    is kept as the `optical_axis_target` keypoint.
+
 The script transforms eye-in-head rotations to gaze-in-world by:
 1. Mounting the eye in a socket frame aligned with the skull
 2. Applying the skull's world transform to get world coordinates
@@ -46,6 +53,11 @@ logger = logging.getLogger(__name__)
 # Ferret eye socket orientation measured from skull anatomy
 EYE_AZIMUTH_DEG: float = 47.5   # degrees from skull +X (nose) in horizontal plane
 EYE_ELEVATION_DEG: float = 45.0  # degrees above horizontal
+
+# Angle kappa: visual axis (area centralis) relative to the optical axis, in the eye's own
+# frame. Published estimates for ferrets vary; these are working values.
+KAPPA_NASAL_DEG: float = 45.0  # rotation toward the nose about the eye's vertical (+Y) axis
+KAPPA_ELEVATION_DEG: float = -4.0  # rotation up (+) / down (-) from the eye's horizontal plane
 
 
 def quaternion_from_rotation_matrix(R: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -191,6 +203,43 @@ def get_eye_to_skull_rotation_matrix(
     return R
 
 
+def get_visual_axis_in_eye_frame(
+    eye_side: Literal["left", "right"],
+    nasal_deg: float = KAPPA_NASAL_DEG,
+    elevation_deg: float = KAPPA_ELEVATION_DEG,
+) -> NDArray[np.float64]:
+    """
+    Get the visual axis as a unit vector in the eye frame.
+
+    Eye frame (at rest): +Z = optical axis, +Y = up, +X = subject's left (same for both
+    eyes). The nose is toward -X for the left eye and toward +X for the right eye.
+
+    Args:
+        eye_side: "left" or "right"
+        nasal_deg: angle toward the nose from the optical axis (default KAPPA_NASAL_DEG)
+        elevation_deg: angle up (+) / down (-) from the eye's horizontal plane
+            (default KAPPA_ELEVATION_DEG)
+
+    Returns:
+        (3,) unit vector of the visual axis in eye coordinates
+    """
+    nasal_sign = -1.0 if eye_side == "left" else 1.0
+    az = np.radians(nasal_deg)
+    el = np.radians(elevation_deg)
+    v = np.array([
+        nasal_sign * np.cos(el) * np.sin(az),
+        np.sin(el),
+        np.cos(el) * np.cos(az),
+    ], dtype=np.float64)
+    return v / np.linalg.norm(v)
+
+
+def _skull_azimuth_elevation_deg(v_skull: NDArray[np.float64]) -> tuple[float, float]:
+    """Azimuth from skull +X (positive toward +Y/left) and elevation of a skull-frame vector."""
+    v = v_skull / np.linalg.norm(v_skull)
+    return float(np.degrees(np.arctan2(v[1], v[0]))), float(np.degrees(np.arcsin(v[2])))
+
+
 def compute_gaze_kinematics(
     eye_kinematics: RigidBodyKinematics,
     skull_kinematics: RigidBodyKinematics,
@@ -302,32 +351,50 @@ def project_tracked_pupil_to_world(
 GAZE_TARGET_DISTANCE_MM: float = 100.0
 
 
-def create_gaze_reference_geometry(eye_radius_mm: float = 3.5) -> ReferenceGeometry:
+def create_gaze_reference_geometry(
+    eye_side: Literal["left", "right"],
+    eye_radius_mm: float = 3.5,
+    kappa_nasal_deg: float = KAPPA_NASAL_DEG,
+    kappa_elevation_deg: float = KAPPA_ELEVATION_DEG,
+) -> ReferenceGeometry:
     """
     Create a reference geometry for gaze kinematics.
 
-    This is similar to the eyeball reference geometry but includes a
-    gaze_target keypoint at 100mm along +Z (the gaze direction).
+    The body frame is the eyeball (optical) frame: +Z = optical axis. Keypoints:
+        - optical_axis_target: 100mm along +Z (optical axis), defines the frame's Z axis
+        - gaze_target: 100mm along the VISUAL axis (optical axis rotated by angle kappa)
 
     Args:
+        eye_side: "left" or "right" (sets which way is nasal for kappa)
         eye_radius_mm: Radius of eyeball in mm
+        kappa_nasal_deg: visual axis angle toward the nose from the optical axis
+        kappa_elevation_deg: visual axis angle up (+) / down (-) from the optical axis
 
     Returns:
         ReferenceGeometry for gaze visualization
     """
+    visual_axis = get_visual_axis_in_eye_frame(
+        eye_side=eye_side,
+        nasal_deg=kappa_nasal_deg,
+        elevation_deg=kappa_elevation_deg,
+    ) * GAZE_TARGET_DISTANCE_MM
     keypoints: dict[str, MarkerPosition] = {
         # Origin at eye center
         "eyeball_center": MarkerPosition(x=0.0, y=0.0, z=0.0),
         # Pupil center at eye surface
         "pupil_center": MarkerPosition(x=0.0, y=0.0, z=eye_radius_mm),
-        # Gaze target at 100mm along gaze direction
-        "gaze_target": MarkerPosition(x=0.0, y=0.0, z=GAZE_TARGET_DISTANCE_MM),
+        # Optical axis target at 100mm along +Z
+        "optical_axis_target": MarkerPosition(x=0.0, y=0.0, z=GAZE_TARGET_DISTANCE_MM),
+        # Gaze target at 100mm along the visual axis
+        "gaze_target": MarkerPosition(
+            x=float(visual_axis[0]), y=float(visual_axis[1]), z=float(visual_axis[2])
+        ),
     }
 
-    # Coordinate frame: +Z = gaze, +Y = up
+    # Coordinate frame: +Z = optical axis, +Y = up
     coordinate_frame = CoordinateFrameDefinition(
         origin_keypoints=["eyeball_center"],
-        z_axis=AxisDefinition(keypoints=["gaze_target"], type=AxisType.EXACT),
+        z_axis=AxisDefinition(keypoints=["optical_axis_target"], type=AxisType.EXACT),
         y_axis=AxisDefinition(keypoints=["pupil_center"], type=AxisType.APPROXIMATE),
     )
 
@@ -335,7 +402,10 @@ def create_gaze_reference_geometry(eye_radius_mm: float = 3.5) -> ReferenceGeome
         units="mm",
         coordinate_frame=coordinate_frame,
         keypoints=keypoints,
-        display_edges=[("eyeball_center", "gaze_target")],
+        display_edges=[
+            ("eyeball_center", "gaze_target"),
+            ("eyeball_center", "optical_axis_target"),
+        ],
         rigid_edges=[("eyeball_center", "pupil_center")],
     )
 
@@ -346,15 +416,16 @@ def create_gaze_kinematics(
     position_xyz: NDArray[np.float64],
     quaternions_wxyz: NDArray[np.float64],
     eyeball_reference_geometry: ReferenceGeometry,
+    eye_side: Literal["left", "right"],
     tracked_pupil_center_world_mm: NDArray[np.float64] | None = None,
     tracked_pupil_points_world_mm: NDArray[np.float64] | None = None,
 ) -> FerretGazeKinematics:
     """
     Create a RigidBodyKinematics object for gaze data.
 
-    Creates a gaze-specific reference geometry that includes a gaze_target
-    keypoint at 100mm along +Z. This allows the visualization to compute
-    the gaze target position in world coordinates.
+    Creates a gaze-specific reference geometry with a gaze_target keypoint at
+    100mm along the visual axis and an optical_axis_target keypoint at 100mm
+    along +Z (optical axis). The quaternions remain the eyeball (optical) frame.
 
     Args:
         name: Name for the gaze kinematics (e.g., "left_gaze" or "right_gaze")
@@ -362,6 +433,7 @@ def create_gaze_kinematics(
         position_xyz: (N, 3) world positions of eye center
         quaternions_wxyz: (N, 4) world orientations
         eyeball_reference_geometry: Reference geometry from the eyeball (used for eye_radius)
+        eye_side: "left" or "right" (sets which way is nasal for the visual axis)
         tracked_pupil_center_world_mm: (N, 3) actual tracked pupil center in world space
         tracked_pupil_points_world_mm: (N, 8, 3) actual tracked pupil boundary points in world space
 
@@ -372,8 +444,8 @@ def create_gaze_kinematics(
     pupil_center_pos = eyeball_reference_geometry.get_keypoint_position("pupil_center")
     eye_radius_mm = float(pupil_center_pos[2])  # z coordinate is the eye radius
 
-    # Create gaze-specific reference geometry with gaze_target at 100mm
-    gaze_geometry = create_gaze_reference_geometry(eye_radius_mm=eye_radius_mm)
+    # Create gaze-specific reference geometry with optical and visual axis targets
+    gaze_geometry = create_gaze_reference_geometry(eye_side=eye_side, eye_radius_mm=eye_radius_mm)
 
     rigid_body_kinematics = RigidBodyKinematics.from_pose_arrays(
         name=name,
@@ -417,7 +489,7 @@ def save_eye_basis_vectors_in_world(
         eye_label: Label for the output file (e.g., "left" or "right")
     """
     n_frames = skull_kinematics.n_frames
-    gaze_ref_geom = create_gaze_reference_geometry()
+    gaze_ref_geom = create_gaze_reference_geometry(eye_side=eye_side)
 
     # Constant quaternions rotating rest gaze [0,0,1] to each basis direction:
     # Eye +X: 90° around +Y  → [√2/2, 0, √2/2, 0]
@@ -536,6 +608,19 @@ def calculate_ferret_gaze(
     # =========================================================================
     logger.info("\nLoading eye kinematics...")
 
+    # Log the rest directions of the optical and visual axes in the skull frame
+    logger.info(
+        f"  Angle kappa (eye frame): {KAPPA_NASAL_DEG:.1f} deg nasal, {KAPPA_ELEVATION_DEG:.1f} deg elevation"
+    )
+    for _side in ("left", "right"):
+        _R = get_eye_to_skull_rotation_matrix(_side)
+        _opt_az, _opt_el = _skull_azimuth_elevation_deg(_R @ np.array([0.0, 0.0, 1.0]))
+        _vis_az, _vis_el = _skull_azimuth_elevation_deg(_R @ get_visual_axis_in_eye_frame(_side))
+        logger.info(
+            f"  {_side} eye at rest (skull az/el): optical axis {_opt_az:.1f}/{_opt_el:.1f} deg, "
+            f"visual axis {_vis_az:.1f}/{_vis_el:.1f} deg"
+        )
+
     left_eye_kinematics = FerretEyeKinematics.load_from_directory(
         eye_name="left_eye",
         input_directory=resampled_data_dir / "left_eye_kinematics",
@@ -650,6 +735,7 @@ def calculate_ferret_gaze(
         position_xyz=left_gaze_position_xyz,
         quaternions_wxyz=left_gaze_quaternions_wxyz,
         eyeball_reference_geometry=left_eye_kinematics.eyeball.reference_geometry,
+        eye_side="left",
         tracked_pupil_center_world_mm=left_tracked_pupil_center_world,
         tracked_pupil_points_world_mm=left_tracked_pupil_points_world,
     )
@@ -660,6 +746,7 @@ def calculate_ferret_gaze(
         position_xyz=right_gaze_position_xyz,
         quaternions_wxyz=right_gaze_quaternions_wxyz,
         eyeball_reference_geometry=right_eye_kinematics.eyeball.reference_geometry,
+        eye_side="right",
         tracked_pupil_center_world_mm=right_tracked_pupil_center_world,
         tracked_pupil_points_world_mm=right_tracked_pupil_points_world,
     )
@@ -689,7 +776,8 @@ def calculate_ferret_gaze(
     logger.info("\nGaze kinematics represent the eyeball in world coordinates:")
     logger.info("  - Position: world position of eye center (mm)")
     logger.info("  - Orientation: world orientation quaternion")
-    logger.info("  - +Z axis of oriented eyeball = gaze direction in world")
+    logger.info("  - +Z axis of oriented eyeball = optical axis in world (keypoint optical_axis_target)")
+    logger.info("  - gaze_target keypoint / gaze_angle = visual axis in world")
 
     # =========================================================================
     # SAVE EYE BASIS VECTORS IN WORLD FRAME

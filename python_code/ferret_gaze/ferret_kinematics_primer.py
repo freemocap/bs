@@ -85,7 +85,8 @@ FerretGazeKinematics:
     Core properties:
         .kinematics         - The underlying RigidBodyKinematics in world space
         .eye_side           - 'left' or 'right'
-        .gaze_directions    - (N, 3) unit vectors in world space
+        .gaze_directions    - (N, 3) VISUAL axis unit vectors in world space (optical axis + angle kappa)
+        .optical_axis_directions - (N, 3) optical axis (eyeball +Z) unit vectors in world space
         .horizontal_radians - (N,) world-space horizontal gaze angle
         .horizontal_degrees - (N,) world-space horizontal gaze angle in degrees
         .vertical_radians   - (N,) world-space vertical (elevation) gaze angle
@@ -1140,7 +1141,8 @@ print(f"Zeroed eye first timestamp: {left_eye_zeroed.timestamps[0]:.4f} s")
 #
 # ## Gaze Properties (FerretGazeKinematics, world frame):
 # - `.kinematics` — underlying RigidBodyKinematics with world position + orientation
-# - `.gaze_directions` — (N, 3) gaze unit vectors in world space
+# - `.gaze_directions` — (N, 3) gaze (visual axis) unit vectors in world space
+# - `.optical_axis_directions` — (N, 3) optical axis unit vectors in world space
 # - `.horizontal_radians`, `.horizontal_degrees` (arrays)
 # - `.vertical_radians`, `.vertical_degrees` (arrays)
 # - `.horizontal_velocity`, `.vertical_velocity` (Timeseries, rad/s)

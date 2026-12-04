@@ -16,6 +16,15 @@ class FerretGazeKinematics(BaseModel):
     """
     COORDINATE SYSTEM:
         Origin: Eye center [0, 0, 0]
+        Body frame = eyeball (optical) frame: +Z = optical axis, +Y = up, +X = subject's left.
+
+    OPTICAL vs VISUAL AXIS:
+        The quaternions track the eyeball, so their +Z is the OPTICAL axis
+        (optical_axis_directions, keypoint optical_axis_target). Gaze outputs
+        (gaze_directions, horizontal/vertical angles, keypoint gaze_target) follow
+        the VISUAL axis: a fixed eye-frame direction (angle kappa) read from the
+        gaze_target keypoint of the reference geometry. Outputs written before the
+        visual axis was added have gaze_target on +Z, so for them the two coincide.
     """
 
     model_config = ConfigDict(
@@ -104,23 +113,24 @@ class FerretGazeKinematics(BaseModel):
 
         # Append horizontal and vertical degree trajectories
         frame_indices = np.arange(self.n_frames, dtype=np.int64)
+        angle_trajectories = {
+            "gaze_angle": (self.horizontal_degrees, self.vertical_degrees),
+            "optical_axis_angle": (
+                self.optical_axis_horizontal_degrees,
+                self.optical_axis_vertical_degrees,
+            ),
+        }
         extra_chunks = [
             _build_vector_chunk(
                 frame_indices=frame_indices,
                 timestamps=self.timestamps,
-                values=self.horizontal_degrees[:, np.newaxis],
-                trajectory_name="gaze_angle",
-                component_names=["horizontal"],
+                values=values[:, np.newaxis],
+                trajectory_name=trajectory_name,
+                component_names=[component_name],
                 units="degrees",
-            ),
-            _build_vector_chunk(
-                frame_indices=frame_indices,
-                timestamps=self.timestamps,
-                values=self.vertical_degrees[:, np.newaxis],
-                trajectory_name="gaze_angle",
-                component_names=["vertical"],
-                units="degrees",
-            ),
+            )
+            for trajectory_name, (horizontal, vertical) in angle_trajectories.items()
+            for component_name, values in (("horizontal", horizontal), ("vertical", vertical))
         ]
 
         return pl.concat([df] + extra_chunks).sort(by="frame")
@@ -262,18 +272,43 @@ class FerretGazeKinematics(BaseModel):
     # =========================================================================
 
     @property
+    def visual_axis_in_eye_frame(self) -> NDArray[np.float64]:
+        """
+        Visual axis as a unit vector in the eyeball (optical) frame.
+
+        Read from the gaze_target keypoint of the reference geometry, so it is
+        self-describing on load. Falls back to +Z (optical axis) if gaze_target
+        is missing.
+        """
+        geometry = self.kinematics.reference_geometry
+        if "gaze_target" not in geometry.keypoints:
+            return np.array([0.0, 0.0, 1.0])
+        v = geometry.get_keypoint_position("gaze_target") - geometry.get_keypoint_position("eyeball_center")
+        return v / np.linalg.norm(v)
+
+    @property
     def gaze_directions(self) -> NDArray[np.float64]:
         """
-        Gaze direction (unit vector) over time.
+        Gaze direction (unit vector) over time, along the VISUAL axis.
 
-        This is the +Z axis of the gaze_kinematics rotated by the current orientation.
-        At rest, gaze = [0, 0, 1] (north pole).
+        This is visual_axis_in_eye_frame rotated by the current orientation.
 
         Returns:
             (N, 3) array of unit vectors
         """
-        rest_gaze = np.array([0.0, 0.0, 1.0])
-        return self.kinematics.orientations.rotate_vector(rest_gaze)
+        return self.kinematics.orientations.rotate_vector(self.visual_axis_in_eye_frame)
+
+    @property
+    def optical_axis_directions(self) -> NDArray[np.float64]:
+        """
+        Optical axis direction (unit vector) over time.
+
+        This is the +Z axis of the eyeball frame rotated by the current orientation.
+
+        Returns:
+            (N, 3) array of unit vectors
+        """
+        return self.kinematics.orientations.rotate_vector(np.array([0.0, 0.0, 1.0]))
 
     @property
     def _anatomical_horizontal_sign(self) -> float:
@@ -286,28 +321,33 @@ class FerretGazeKinematics(BaseModel):
         """
         return 1.0 if self.eye_side == "left" else -1.0
 
+    def _horizontal_radians_of(self, directions: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.arctan2(directions[:, 0], directions[:, 1] * self._anatomical_horizontal_sign)
+
+    @staticmethod
+    def _vertical_radians_of(directions: NDArray[np.float64]) -> NDArray[np.float64]:
+        horizontal = np.sqrt(directions[:, 0] ** 2 + directions[:, 1] ** 2)
+        return np.arctan2(directions[:, 2], horizontal)
+
     @property
     def horizontal_radians(self) -> NDArray[np.float64]:
         """
-        Azimuth angle (horizontal gaze direction) in radians.
+        Azimuth angle (horizontal gaze direction, visual axis) in radians.
 
         Positive = looking more +X (subject's left)
         Zero = looking straight ahead (+Y for left eye/-Y for right eye)
         """
-        gaze = self.gaze_directions
-        return np.arctan2(gaze[:, 0], gaze[:, 1] * self._anatomical_horizontal_sign)
+        return self._horizontal_radians_of(self.gaze_directions)
 
     @property
     def vertical_radians(self) -> NDArray[np.float64]:
         """
-        Elevation angle (vertical gaze direction) in radians.
+        Elevation angle (vertical gaze direction, visual axis) in radians.
 
         Positive = looking up (+Z)
         Zero = looking along skull (XY) plane
         """
-        gaze = self.gaze_directions
-        horizontal = np.sqrt(gaze[:, 0] ** 2 + gaze[:, 1] ** 2)
-        return np.arctan2(gaze[:, 2], horizontal)
+        return self._vertical_radians_of(self.gaze_directions)
 
     @property
     def horizontal_degrees(self) -> NDArray[np.float64]:
@@ -316,6 +356,16 @@ class FerretGazeKinematics(BaseModel):
     @property
     def vertical_degrees(self) -> NDArray[np.float64]:
         return np.degrees(self.vertical_radians)
+
+    @property
+    def optical_axis_horizontal_degrees(self) -> NDArray[np.float64]:
+        """Same convention as horizontal_degrees, for the optical axis."""
+        return np.degrees(self._horizontal_radians_of(self.optical_axis_directions))
+
+    @property
+    def optical_axis_vertical_degrees(self) -> NDArray[np.float64]:
+        """Same convention as vertical_degrees, for the optical axis."""
+        return np.degrees(self._vertical_radians_of(self.optical_axis_directions))
 
     # =========================================================================
     # Gaze velocity (numerical derivative of azimuth / elevation)

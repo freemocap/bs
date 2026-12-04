@@ -565,15 +565,21 @@ def send_gaze_vectors(
     eye_label: str,
     scale: float = 100.0,
     entity_path: str = "/",
+    show_optical_axis: bool = True,
 ) -> None:
     """
     Send gaze direction arrows for one eye to Rerun.
+
+    The main arrow ({eye_label}_gaze_vector) is the VISUAL axis. When
+    show_optical_axis is set, a dimmer arrow ({eye_label}_optical_axis_vector)
+    shows the eyeball's optical axis.
 
     Args:
         gaze_kinematics: FerretGazeKinematics with position and orientation in world space
         eye_label: "left" or "right" (used in entity path and color selection)
         scale: Arrow length in mm
         entity_path: Rerun entity path prefix
+        show_optical_axis: Also send the optical axis arrow
     """
     if not entity_path.endswith("/"):
         entity_path += "/"
@@ -600,6 +606,21 @@ def send_gaze_vectors(
             ).partition(lengths=[1] * n_frames)
         ],
     )
+
+    if show_optical_axis:
+        dim_color = (np.array(color, dtype=np.float64) * 0.5).astype(np.uint8)
+        rr.send_columns(
+            f"{entity_path}skeleton/{eye_label}_optical_axis_vector",
+            indexes=[rr.TimeColumn("time", duration=times)],
+            columns=[
+                *rr.Arrows3D.columns(
+                    origins=origins,
+                    vectors=gaze_kinematics.optical_axis_directions * scale,
+                    colors=np.tile(dim_color, (n_frames, 1)),
+                    radii=np.full(n_frames, 0.5),
+                ).partition(lengths=[1] * n_frames)
+            ],
+        )
 
 
 def send_body_basis_vectors(
