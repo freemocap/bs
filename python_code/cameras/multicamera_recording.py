@@ -162,6 +162,7 @@ class MultiCameraRecording:
         self.camera_array.Close()
 
     def set_hardware_triggering(self, hardware_triggering: bool = False):
+        self.hardware_triggering = hardware_triggering
         if hardware_triggering:
             for camera in self.camera_array:
                 camera.TriggerMode.Value = "On"
@@ -267,20 +268,24 @@ class MultiCameraRecording:
                 f"resulting frame rate {cam.ResultingFrameRate.Value:.1f}"
             )
 
-    def _disable_acquisition_start_on_grab(self) -> bool:
-        """Stop StartGrabbing from also starting acquisition, so we can start it ourselves. Returns True if that worked."""
-        try:
-            for cam in self.camera_array:
-                cam.AcquisitionStartStopExecutionEnable.Value = False
-            return True
-        except Exception as e:  # older pylon versions don't have this setting
-            logger.warning(f"could not disable acquisition start on StartGrabbing ({e}); cameras will start acquiring during StartGrabbing")
-            for cam in self.camera_array:
-                try:
-                    cam.AcquisitionStartStopExecutionEnable.Value = True
-                except Exception:
-                    pass
+    def _hold_free_running_cameras(self) -> bool:
+        """Put free-running cameras in software-trigger mode so they take no frames while StartGrabbing runs.
+
+        Returns True if cameras were held (and must be released with _release_held_cameras after StartGrabbing).
+        With hardware triggering the cameras already wait for trigger pulses, so nothing is changed.
+        """
+        if getattr(self, "hardware_triggering", False):
             return False
+        for cam in self.camera_array:
+            cam.TriggerSelector.Value = "FrameStart"
+            cam.TriggerSource.Value = "Software"
+            cam.TriggerMode.Value = "On"
+        return True
+
+    def _release_held_cameras(self):
+        """Switch held cameras back to free running, as close together in time as possible."""
+        for cam in self.camera_array:
+            cam.TriggerMode.Value = "Off"
 
     def pylon_internal_statistics(self):
         successful_recording = True
@@ -427,17 +432,16 @@ class MultiCameraRecording:
         total_start = time.perf_counter_ns()
         starting_timestamps = self.get_timestamp_mapping()
         self._set_fps_during_grabbing()
-        # StartGrabbing allocates and queues MaxNumBuffer buffers per camera, which takes several seconds. If the
-        # cameras start acquiring as part of it, free-running cameras (no hardware trigger) fill the queue with a
-        # backlog before the loop below starts, and discard frames until it drains (2026-12-06). So start grabbing
-        # without acquiring, then start every camera's acquisition together right before the loop.
-        manual_acquisition_start = self._disable_acquisition_start_on_grab()
+        # StartGrabbing allocates and queues MaxNumBuffer buffers per camera, which takes several seconds. Free-running
+        # cameras (no hardware trigger) start acquiring during it, fill the queue with a backlog before the loop below
+        # starts, and discard frames while it drains (2026-12-06). So hold them in software-trigger mode (no frames)
+        # during StartGrabbing, then switch them all to free running right before the loop.
+        cameras_held = self._hold_free_running_cameras()
         start_grabbing = time.perf_counter()
         self.camera_array.StartGrabbing()
         logger.info(f"StartGrabbing took {time.perf_counter() - start_grabbing:.2f} s")
-        if manual_acquisition_start:
-            for cam in self.camera_array:
-                cam.AcquisitionStart.Execute()
+        if cameras_held:
+            self._release_held_cameras()
         # self._device_link_info()
         logger.info("Starting recording...")
         while True:
@@ -495,9 +499,6 @@ class MultiCameraRecording:
 
 
         # TODO: would we get better failure handling if this were in a finally clause on the while loop?
-        if manual_acquisition_start:
-            for cam in self.camera_array:
-                cam.AcquisitionStop.Execute()
         self.release_video_writers_ffmpeg()
         self.camera_array.StopGrabbing()
         logger.info(f"failed grabs per camera: {failed_counts}")
