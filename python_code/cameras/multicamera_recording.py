@@ -20,9 +20,10 @@ from diagnostics.timestamp_mapping import TimestampMapping
 DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S = 400
 
 # "libx264" encodes on the CPU (the original setting); "h264_nvenc" encodes on the NVIDIA GPU.
-VIDEO_ENCODER = "h264_nvenc"
-# Size of each ffmpeg stdin pipe. None keeps the Linux default (64 KiB). The original 200 MB (rounded up to 256 MiB)
-# is being tested as the cause of slow pipe throughput (2026-12-06).
+VIDEO_ENCODER = "libx264"
+# Size of each ffmpeg stdin pipe. None keeps the Linux default (64 KiB). The original 200 MB request (rounded up to
+# 256 MiB) cut pipe throughput to ~30-40 fps per camera on the lab PC and dropped ~25% of frames; 16 MiB recorded
+# 60 s at 90 fps from 5 cameras with zero drops (2026-12-06). Why the huge pipe got slow is not known.
 FFMPEG_PIPE_SIZE_BYTES = 16 * 1024 * 1024
 
 ENCODER_OPTIONS = {
@@ -183,7 +184,7 @@ class MultiCameraRecording:
             for camera in self.camera_array:
                 camera.TriggerMode.Value = "Off"
         for camera in self.camera_array:
-            print(f"Camera {camera.GetCameraContext()} triggering mode is {camera.TriggerMode.Value}")
+            logger.info(f"Camera {camera.GetCameraContext()} triggering mode is {camera.TriggerMode.Value}")
 
     def camera_information(self):
         """See list of options for this here: https://docs.baslerweb.com/pylonapi/net/T_Basler_Pylon_PLCamera"""
@@ -248,6 +249,7 @@ class MultiCameraRecording:
             logger.info(f"Cam {cam.GetCameraContext()} Actual FPS is {cam.ResultingFrameRate.Value}")
 
     def _turn_off_device_throughput_limit(self):
+        """The original setting (throughput limit off). Not called; _grab_frames uses _set_device_throughput_limit."""
         for cam in self.camera_array:
             cam.DeviceLinkThroughputLimitMode.SetValue("Off")
 
@@ -255,7 +257,7 @@ class MultiCameraRecording:
         for cam in self.camera_array:
             cam.StreamGrabber.MaxBufferSize.SetValue(1280*1024)
             cam.StreamGrabber.MaxTransferSize.SetValue(4*1024*1024)
-            print(f"Cam {cam.GetCameraContext()} max transfer size: {cam.StreamGrabber.MaxTransferSize.Value}")
+            logger.info(f"Cam {cam.GetCameraContext()} max transfer size: {cam.StreamGrabber.MaxTransferSize.Value}")
 
     def _device_link_info(self):
         for cam in self.camera_array:
@@ -368,8 +370,6 @@ class MultiCameraRecording:
             frame_width = self.image_shapes[camera.GetCameraContext()].width
             frame_height = self.image_shapes[camera.GetCameraContext()].height
 
-            print(f"camera {index}: {frame_width}x{frame_height}")
-
             writer = (
                 ffmpeg
                 .input('pipe:', framerate=str(self.fps), format='rawvideo', pix_fmt='gray', s=f'{frame_width}x{frame_height}', hwaccel='auto')
@@ -381,12 +381,13 @@ class MultiCameraRecording:
                 .overwrite_output()
                 .run_async(pipe_stdin=True, quiet=False)
             )
-            # change pipe size
             fd = writer.stdin.fileno()
-            print(f"original pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
             if FFMPEG_PIPE_SIZE_BYTES is not None:
                 fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, FFMPEG_PIPE_SIZE_BYTES)
-            print(f"modified pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
+            logger.info(
+                f"camera {index}: {frame_width}x{frame_height}, {VIDEO_ENCODER}, "
+                f"pipe size {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ) / 2**20:.2f} MiB"
+            )
             self.video_writer_dict[index] = writer
 
         return self.video_writer_dict
@@ -399,7 +400,6 @@ class MultiCameraRecording:
     def write_frame_ffmpeg(self, frame: np.ndarray, cam_id: int, frame_number: int):
         if self.video_writer_dict is None:
             raise RuntimeError("Attempted to write frame before video writers were created")
-        # print(f"Writing frame to camera {cam_id}: shape={frame.shape}, dtype={frame.dtype}")
         writer = self.video_writer_dict[cam_id]
         # write the array's memory directly (no .tobytes() copy); frame must be C-contiguous, which pylon buffers are
         writer.stdin.write(memoryview(frame).cast("B"))
@@ -420,7 +420,7 @@ class MultiCameraRecording:
         starting_timestamps = {camera.GetCameraContext(): camera.TimestampLatchValue.Value for camera in self.camera_array}
         timestamp_mapping = TimestampMapping(camera_timestamps=starting_timestamps)
         end = time.perf_counter_ns()
-        print(f"time from before latch to after timestamp mapping: {end - start} ns")
+        logger.debug(f"time from before latch to after timestamp mapping: {end - start} ns")
 
         return timestamp_mapping
 
