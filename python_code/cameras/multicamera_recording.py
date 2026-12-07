@@ -19,6 +19,13 @@ from diagnostics.timestamp_mapping import TimestampMapping
 
 DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S = 400
 
+# "libx264" encodes on the CPU (the original setting); "h264_nvenc" encodes on the NVIDIA GPU.
+VIDEO_ENCODER = "h264_nvenc"
+ENCODER_OPTIONS = {
+    "libx264": {"preset": "ultrafast", "tune": "zerolatency"},
+    "h264_nvenc": {"preset": "p1", "tune": "ll"},
+}
+
 logger = logging.getLogger(__name__)
 
 logger.setLevel(logging.DEBUG)
@@ -363,17 +370,9 @@ class MultiCameraRecording:
                 ffmpeg
                 .input('pipe:', framerate=str(self.fps), format='rawvideo', pix_fmt='gray', s=f'{frame_width}x{frame_height}', hwaccel='auto')
                 .output(str(Path(output_folder) / file_name), 
-                    vcodec='libx264',
-                    # vcodec='h264_nvenc', 
-                    pix_fmt='yuv420p', 
-                    **{'preset': 'ultrafast', 
-                       'tune': 'zerolatency',
-                    #    'g': 30,
-                    #    'bf': 0,
-                    #    'bframes': 0,
-                    #    'thread_type': 'slice',
-                    }
-                    # **{'preset': 'p1'}
+                    vcodec=VIDEO_ENCODER,
+                    pix_fmt='yuv420p',
+                    **ENCODER_OPTIONS[VIDEO_ENCODER],
                 )
                 .overwrite_output()
                 .run_async(pipe_stdin=True, quiet=False)
