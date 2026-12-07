@@ -17,6 +17,8 @@ import fcntl
 
 from diagnostics.timestamp_mapping import TimestampMapping
 
+DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S = 400
+
 logger = logging.getLogger(__name__)
 
 logger.setLevel(logging.DEBUG)
@@ -249,9 +251,36 @@ class MultiCameraRecording:
             logger.info(f"Cam {cam.GetCameraContext()} device link speed {cam.DeviceLinkSpeed.Value}")
             logger.info(f"Cam {cam.GetCameraContext()} device link throughput limit {cam.DeviceLinkThroughputLimit.Value}")
 
-    def _turn_off_device_throughput_limit(self):
+    def _set_device_throughput_limit(self, limit_mb_per_s: float = DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S):
+        """Turn the per-camera USB throughput limit on.
+
+        With the limit off, cameras burst frames at full link speed and, with several cameras running at once,
+        drop ~2% of frames with "Payload data has been discarded". With the limit on they pace transfers.
+        The acA2040-90umNIR cameras budget the limit against the unbinned 2048x2048 frame (~4.2 MB) even when
+        binning, so 90 fps needs ~380+ MB/s. 400 MB/s measured clean at 90 fps on 2026-12-06 (grab_drop_test.py).
+        """
         for cam in self.camera_array:
-            cam.DeviceLinkThroughputLimitMode.SetValue("Off")
+            cam.DeviceLinkThroughputLimitMode.SetValue("On")
+            cam.DeviceLinkThroughputLimit.SetValue(int(limit_mb_per_s * 1_000_000))
+            logger.info(
+                f"Cam {cam.GetCameraContext()} throughput limit {cam.DeviceLinkThroughputLimit.Value / 1e6:.0f} MB/s, "
+                f"resulting frame rate {cam.ResultingFrameRate.Value:.1f}"
+            )
+
+    def _disable_acquisition_start_on_grab(self) -> bool:
+        """Stop StartGrabbing from also starting acquisition, so we can start it ourselves. Returns True if that worked."""
+        try:
+            for cam in self.camera_array:
+                cam.AcquisitionStartStopExecutionEnable.Value = False
+            return True
+        except Exception as e:  # older pylon versions don't have this setting
+            logger.warning(f"could not disable acquisition start on StartGrabbing ({e}); cameras will start acquiring during StartGrabbing")
+            for cam in self.camera_array:
+                try:
+                    cam.AcquisitionStartStopExecutionEnable.Value = True
+                except Exception:
+                    pass
+            return False
 
     def pylon_internal_statistics(self):
         successful_recording = True
@@ -391,14 +420,24 @@ class MultiCameraRecording:
 
     def _grab_frames(self, condition: Callable, number_of_frames: int):
         frame_counts = [0] * len(self.devices)
+        failed_counts = [0] * len(self.devices)
         timestamps = np.zeros((len(self.devices), number_of_frames)) # how to handle this if we don't know number of frames in advance?
-        self._turn_off_device_throughput_limit()
+        self._set_device_throughput_limit()
         # self._set_max_transfer_size()
         total_start = time.perf_counter_ns()
         starting_timestamps = self.get_timestamp_mapping()
-        self._turn_off_device_throughput_limit()
-        self.camera_array.StartGrabbing()
         self._set_fps_during_grabbing()
+        # StartGrabbing allocates and queues MaxNumBuffer buffers per camera, which takes several seconds. If the
+        # cameras start acquiring as part of it, free-running cameras (no hardware trigger) fill the queue with a
+        # backlog before the loop below starts, and discard frames until it drains (2026-12-06). So start grabbing
+        # without acquiring, then start every camera's acquisition together right before the loop.
+        manual_acquisition_start = self._disable_acquisition_start_on_grab()
+        start_grabbing = time.perf_counter()
+        self.camera_array.StartGrabbing()
+        logger.info(f"StartGrabbing took {time.perf_counter() - start_grabbing:.2f} s")
+        if manual_acquisition_start:
+            for cam in self.camera_array:
+                cam.AcquisitionStart.Execute()
         # self._device_link_info()
         logger.info("Starting recording...")
         while True:
@@ -445,15 +484,23 @@ class MultiCameraRecording:
                     #     Write Frame: {(write_frame_time / 1_000_000):.4f}ms
                     #     """)
                 else:
-                    logger.error(f"grab unsuccessful from camera {result.GetCameraContext()}")
-                    logger.error(f"error description: {result.GetErrorDescription()}")
-                    logger.error(f"failure timestamp: {result.GetTimeStamp()}")
+                    # Don't print every failure to the console: printing slows this loop, which causes more drops.
+                    failed_cam = result.GetCameraContext()
+                    failed_counts[failed_cam] += 1
+                    if failed_counts[failed_cam] == 1:
+                        logger.error(f"first failed grab from camera {failed_cam}: {result.GetErrorDescription()}")
+                    logger.debug(f"grab unsuccessful from camera {failed_cam}: {result.GetErrorDescription()} "
+                                 f"(timestamp {result.GetTimeStamp()})")
 
 
 
         # TODO: would we get better failure handling if this were in a finally clause on the while loop?
+        if manual_acquisition_start:
+            for cam in self.camera_array:
+                cam.AcquisitionStop.Execute()
         self.release_video_writers_ffmpeg()
         self.camera_array.StopGrabbing()
+        logger.info(f"failed grabs per camera: {failed_counts}")
         final_timestamps = self.get_timestamp_mapping()
         self.save_timestamps(timestamps=timestamps, starting_mapping=starting_timestamps, ending_mapping=final_timestamps)
         logger.info(f"frame counts: {frame_counts}")
