@@ -327,7 +327,7 @@ class MultiCameraRecording:
 
             writer = (
                 ffmpeg
-                .input('pipe:', framerate=str(self.fps), format='rawvideo', pix_fmt='gray', s=f'{frame_width}x{frame_height}', hwaccel='auto')
+                .input('pipe:', framerate=str(self.fps), format='rawvideo', pix_fmt='gray', s=f'{frame_width}x{frame_height}')
                 .output(str(Path(output_folder) / file_name), 
                     vcodec='libx264',
                     # vcodec='h264_nvenc', 
