@@ -397,11 +397,9 @@ class MultiCameraRecording:
         if self.video_writer_dict is None:
             raise RuntimeError("Attempted to write frame before video writers were created")
         # print(f"Writing frame to camera {cam_id}: shape={frame.shape}, dtype={frame.dtype}")
-        frame = frame.tobytes()
-
         writer = self.video_writer_dict[cam_id]
-
-        writer.stdin.write(frame)
+        # write the array's memory directly (no .tobytes() copy); frame must be C-contiguous, which pylon buffers are
+        writer.stdin.write(memoryview(frame).cast("B"))
 
 
     def get_timestamp_mapping(self) -> TimestampMapping:
@@ -469,15 +467,15 @@ class MultiCameraRecording:
                         #     frame = self.rgb_converter.Convert(result)
                         #     image = frame.Array
                         # else:
+                        # Zero-copy: write straight from pylon's buffer to the ffmpeg pipe. result.Array and .tobytes()
+                        # each allocate a fresh 1 MB copy per frame, and on this machine allocating memory costs ~3 ms
+                        # per MB (2026-12-06), which made the loop too slow to keep up at 90 fps.
                         array_convert_start = time.perf_counter_ns()
-                        frame = result.Array
-                        array_convert_time = (time.perf_counter_ns() - array_convert_start)
-                        image_convert_start = time.perf_counter_ns()
-                        # image = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-                        image_convert_time = (time.perf_counter_ns() - image_convert_start)
-                        write_frame_start = time.perf_counter_ns()
-                        self.write_frame_ffmpeg(frame=frame, cam_id=cam_id, frame_number=frame_counts[cam_id])
-                        write_frame_time = (time.perf_counter_ns() - write_frame_start)
+                        with result.GetArrayZeroCopy() as frame:
+                            array_convert_time = (time.perf_counter_ns() - array_convert_start)
+                            write_frame_start = time.perf_counter_ns()
+                            self.write_frame_ffmpeg(frame=frame, cam_id=cam_id, frame_number=frame_counts[cam_id])
+                            write_frame_time = (time.perf_counter_ns() - write_frame_start)
                         time_array_ns += array_convert_time
                         time_write_ns[cam_id] += write_frame_time
                     except IndexError:
