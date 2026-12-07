@@ -426,6 +426,7 @@ class MultiCameraRecording:
     def _grab_frames(self, condition: Callable, number_of_frames: int):
         frame_counts = [0] * len(self.devices)
         failed_counts = [0] * len(self.devices)
+        failure_times = [[] for _ in range(len(self.devices))]  # seconds since the loop started
         timestamps = np.zeros((len(self.devices), number_of_frames)) # how to handle this if we don't know number of frames in advance?
         self._set_device_throughput_limit()
         # self._set_max_transfer_size()
@@ -444,6 +445,7 @@ class MultiCameraRecording:
             self._release_held_cameras()
         # self._device_link_info()
         logger.info("Starting recording...")
+        loop_start = time.perf_counter()
         while True:
             grab_start = time.perf_counter_ns()
             with self.camera_array.RetrieveResult(1000) as result:
@@ -491,6 +493,7 @@ class MultiCameraRecording:
                     # Don't print every failure to the console: printing slows this loop, which causes more drops.
                     failed_cam = result.GetCameraContext()
                     failed_counts[failed_cam] += 1
+                    failure_times[failed_cam].append(time.perf_counter() - loop_start)
                     if failed_counts[failed_cam] == 1:
                         logger.error(f"first failed grab from camera {failed_cam}: {result.GetErrorDescription()}")
                     logger.debug(f"grab unsuccessful from camera {failed_cam}: {result.GetErrorDescription()} "
@@ -499,9 +502,17 @@ class MultiCameraRecording:
 
 
         # TODO: would we get better failure handling if this were in a finally clause on the while loop?
-        self.release_video_writers_ffmpeg()
+        # Stop grabbing BEFORE closing the writers: closing waits for ffmpeg to finish encoding (seconds), and cameras
+        # still grabbing meanwhile fill the buffers and get counted as dropped frames even though recording is over.
+        loop_duration = time.perf_counter() - loop_start
         self.camera_array.StopGrabbing()
-        logger.info(f"failed grabs per camera: {failed_counts}")
+        self.release_video_writers_ffmpeg()
+        logger.info(f"recording loop ran {loop_duration:.1f} s; failed grabs per camera: {failed_counts}")
+        for cam_id, times in enumerate(failure_times):
+            if times:
+                per_second = np.bincount(np.array(times, dtype=int))
+                busiest = {int(sec): int(n) for sec, n in enumerate(per_second) if n}
+                logger.info(f"camera {cam_id} failures by second since start: {busiest}")
         final_timestamps = self.get_timestamp_mapping()
         self.save_timestamps(timestamps=timestamps, starting_mapping=starting_timestamps, ending_mapping=final_timestamps)
         logger.info(f"frame counts: {frame_counts}")
@@ -577,11 +588,11 @@ if __name__=="__main__":
 
 
     
-    recording_name = "calibration" #P: postnatal day (age), EO: eyes open day (how long)
+    # recording_name = "calibration" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_416_P51_E12" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_407_P47_E14" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_403_P51_E9" #P: postnatal day (age), EO: eyes open day (how long)
-    #recording_name = "TEST"
+    recording_name = "MORE_TEST"
     #recording_name = "exp3_0.1hz_pitch_05-04-26"
 
 
@@ -595,7 +606,7 @@ if __name__=="__main__":
 
     mcr.set_image_resolution(binning_factor=2)
     
-    mcr.set_hardware_triggering(hardware_triggering=True)
+    mcr.set_hardware_triggering(hardware_triggering=False)  # TODO: back to True once the hardware triggers are running again
 
     for index, camera in enumerate(mcr.camera_array):
         match mcr.devices[index].GetSerialNumber():
@@ -627,8 +638,8 @@ if __name__=="__main__":
 
     mcr.create_video_writers_ffmpeg()
     # mcr.grab_n_frames(1)  # Divide frames by fps to get time
-    # mcr.grab_n_seconds(2.5*60)
-    mcr.grab_until_input()  # press enter to stop recording, will run until enter is pressed
+    mcr.grab_n_seconds(1*60)
+    # mcr.grab_until_input()  # press enter to stop recording, will run until enter is pressed
 
 
     mcr.close_camera_array()
