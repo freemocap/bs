@@ -253,6 +253,36 @@ class MultiCameraRecording:
         for cam in self.camera_array:
             cam.DeviceLinkThroughputLimitMode.SetValue("Off")
 
+    @staticmethod
+    def _as_ranges(numbers: list[int]) -> str:
+        """[1, 2, 3, 7, 9, 10] -> '1-3, 7, 9-10'"""
+        ranges = []
+        for number in sorted(numbers):
+            if ranges and number == ranges[-1][1] + 1:
+                ranges[-1][1] = number
+            else:
+                ranges.append([number, number])
+        return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
+
+    def report_dropped_frames(self, dropped_frames: list[list[tuple[int, float]]], loop_duration: float):
+        """Log which frames each camera dropped, and save the full list to dropped_frames.json in the output folder."""
+        logger.info(f"recording loop ran {loop_duration:.1f} s; dropped frames per camera: {[len(d) for d in dropped_frames]}")
+        report = {}
+        for cam_id, drops in enumerate(dropped_frames):
+            serial = self.devices[cam_id].GetSerialNumber()
+            image_numbers = [image_number for image_number, _ in drops]
+            seconds = [round(t, 3) for _, t in drops]
+            report[cam_id] = {"serial_number": serial, "count": len(drops), "image_numbers": image_numbers, "seconds_since_start": seconds}
+            if drops:
+                per_second = np.bincount(np.array(seconds, dtype=int))
+                logger.info(
+                    f"camera {cam_id} ({serial}) dropped {len(drops)} frames, first at {seconds[0]:.1f} s, "
+                    f"last at {seconds[-1]:.1f} s; image numbers: {self._as_ranges(image_numbers)}"
+                )
+                logger.info(f"camera {cam_id} drops per second since start: { {s: int(n) for s, n in enumerate(per_second) if n} }")
+        with open(self.output_path / "dropped_frames.json", mode="w") as f:
+            json.dump(report, f, indent=4)
+
     def pylon_internal_statistics(self):
         successful_recording = True
         for cam in self.camera_array:
@@ -391,6 +421,8 @@ class MultiCameraRecording:
 
     def _grab_frames(self, condition: Callable, number_of_frames: int):
         frame_counts = [0] * len(self.devices)
+        # failed grabs per camera, as (pylon image number, seconds since the loop started)
+        dropped_frames: list[list[tuple[int, float]]] = [[] for _ in range(len(self.devices))]
         timestamps = np.zeros((len(self.devices), number_of_frames)) # how to handle this if we don't know number of frames in advance?
         self._turn_off_device_throughput_limit()
         # self._set_max_transfer_size()
@@ -401,6 +433,7 @@ class MultiCameraRecording:
         self._set_fps_during_grabbing()
         # self._device_link_info()
         logger.info("Starting recording...")
+        loop_start = time.perf_counter()
         while True:
             grab_start = time.perf_counter_ns()
             with self.camera_array.RetrieveResult(1000) as result:
@@ -445,11 +478,19 @@ class MultiCameraRecording:
                     #     Write Frame: {(write_frame_time / 1_000_000):.4f}ms
                     #     """)
                 else:
-                    logger.error(f"grab unsuccessful from camera {result.GetCameraContext()}")
-                    logger.error(f"error description: {result.GetErrorDescription()}")
-                    logger.error(f"failure timestamp: {result.GetTimeStamp()}")
+                    # Only the first failure per camera goes to the console: printing every failure slows this loop,
+                    # which causes more drops. All of them are summarized at the end.
+                    failed_cam = result.GetCameraContext()
+                    dropped_frames[failed_cam].append((result.ImageNumber, time.perf_counter() - loop_start))
+                    if len(dropped_frames[failed_cam]) == 1:
+                        logger.error(
+                            f"first dropped frame from camera {failed_cam} (image #{result.ImageNumber}, "
+                            f"{dropped_frames[failed_cam][0][1]:.1f} s in): {result.GetErrorDescription()}"
+                        )
+                    logger.debug(f"grab unsuccessful from camera {failed_cam}: {result.GetErrorDescription()} "
+                                 f"(image #{result.ImageNumber}, timestamp {result.GetTimeStamp()})")
 
-
+        loop_duration = time.perf_counter() - loop_start
 
         # TODO: would we get better failure handling if this were in a finally clause on the while loop?
         self.release_video_writers_ffmpeg()
@@ -457,6 +498,7 @@ class MultiCameraRecording:
         final_timestamps = self.get_timestamp_mapping()
         self.save_timestamps(timestamps=timestamps, starting_mapping=starting_timestamps, ending_mapping=final_timestamps)
         logger.info(f"frame counts: {frame_counts}")
+        self.report_dropped_frames(dropped_frames=dropped_frames, loop_duration=loop_duration)
         mcr.pylon_internal_statistics()
 
     def grab_n_frames(self, number_of_frames: int):
