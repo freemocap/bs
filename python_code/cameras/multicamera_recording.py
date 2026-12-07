@@ -427,6 +427,10 @@ class MultiCameraRecording:
         frame_counts = [0] * len(self.devices)
         failed_counts = [0] * len(self.devices)
         failure_times = [[] for _ in range(len(self.devices))]  # seconds since the loop started
+        # where the loop spends its time, in ns: waiting in RetrieveResult, result.Array, and writing to each ffmpeg pipe
+        time_retrieve_ns = 0
+        time_array_ns = 0
+        time_write_ns = [0] * len(self.devices)
         timestamps = np.zeros((len(self.devices), number_of_frames)) # how to handle this if we don't know number of frames in advance?
         self._set_device_throughput_limit()
         # self._set_max_transfer_size()
@@ -451,6 +455,7 @@ class MultiCameraRecording:
             with self.camera_array.RetrieveResult(1000) as result:
                 if result.GrabSucceeded():
                     retrieve_time = (time.perf_counter_ns()-grab_start)
+                    time_retrieve_ns += retrieve_time
 
                     process_start = time.perf_counter_ns()
                     image_number = result.ImageNumber 
@@ -473,6 +478,8 @@ class MultiCameraRecording:
                         write_frame_start = time.perf_counter_ns()
                         self.write_frame_ffmpeg(frame=frame, cam_id=cam_id, frame_number=frame_counts[cam_id])
                         write_frame_time = (time.perf_counter_ns() - write_frame_start)
+                        time_array_ns += array_convert_time
+                        time_write_ns[cam_id] += write_frame_time
                     except IndexError:
                         # TODO: dynamically resize timestamps array
                         pass  
@@ -508,6 +515,10 @@ class MultiCameraRecording:
         self.camera_array.StopGrabbing()
         self.release_video_writers_ffmpeg()
         logger.info(f"recording loop ran {loop_duration:.1f} s; failed grabs per camera: {failed_counts}")
+        logger.info(
+            f"loop time spent: waiting for frames {time_retrieve_ns / 1e9:.1f} s, result.Array {time_array_ns / 1e9:.1f} s, "
+            f"writing to ffmpeg per camera {[round(t / 1e9, 1) for t in time_write_ns]} s"
+        )
         for cam_id, times in enumerate(failure_times):
             if times:
                 per_second = np.bincount(np.array(times, dtype=int))
