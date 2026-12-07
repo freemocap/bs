@@ -21,6 +21,10 @@ DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S = 400
 
 # "libx264" encodes on the CPU (the original setting); "h264_nvenc" encodes on the NVIDIA GPU.
 VIDEO_ENCODER = "h264_nvenc"
+# Size of each ffmpeg stdin pipe. None keeps the Linux default (64 KiB). The original 200 MB (rounded up to 256 MiB)
+# is being tested as the cause of slow pipe throughput (2026-12-06).
+FFMPEG_PIPE_SIZE_BYTES = 16 * 1024 * 1024
+
 ENCODER_OPTIONS = {
     "libx264": {"preset": "ultrafast", "tune": "zerolatency"},
     "h264_nvenc": {"preset": "p1", "tune": "ll"},
@@ -379,9 +383,9 @@ class MultiCameraRecording:
             )
             # change pipe size
             fd = writer.stdin.fileno()
-            pipe_size = 200000000
             print(f"original pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
-            fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, pipe_size)
+            if FFMPEG_PIPE_SIZE_BYTES is not None:
+                fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, FFMPEG_PIPE_SIZE_BYTES)
             print(f"modified pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
             self.video_writer_dict[index] = writer
 
