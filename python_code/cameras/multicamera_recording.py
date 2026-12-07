@@ -17,6 +17,20 @@ import fcntl
 
 from diagnostics.timestamp_mapping import TimestampMapping
 
+DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S = 400
+
+# "libx264" encodes on the CPU (the original setting); "h264_nvenc" encodes on the NVIDIA GPU.
+VIDEO_ENCODER = "libx264"
+# Size of each ffmpeg stdin pipe. None keeps the Linux default (64 KiB). The original 200 MB request (rounded up to
+# 256 MiB) cut pipe throughput to ~30-40 fps per camera on the lab PC and dropped ~25% of frames; 16 MiB recorded
+# 60 s at 90 fps from 5 cameras with zero drops (2026-12-06). Why the huge pipe got slow is not known.
+FFMPEG_PIPE_SIZE_BYTES = 16 * 1024 * 1024
+
+ENCODER_OPTIONS = {
+    "libx264": {"preset": "ultrafast", "tune": "zerolatency"},
+    "h264_nvenc": {"preset": "p1", "tune": "ll"},
+}
+
 logger = logging.getLogger(__name__)
 
 logger.setLevel(logging.DEBUG)
@@ -160,6 +174,7 @@ class MultiCameraRecording:
         self.camera_array.Close()
 
     def set_hardware_triggering(self, hardware_triggering: bool = False):
+        self.hardware_triggering = hardware_triggering
         if hardware_triggering:
             for camera in self.camera_array:
                 camera.TriggerMode.Value = "On"
@@ -169,7 +184,7 @@ class MultiCameraRecording:
             for camera in self.camera_array:
                 camera.TriggerMode.Value = "Off"
         for camera in self.camera_array:
-            print(f"Camera {camera.GetCameraContext()} triggering mode is {camera.TriggerMode.Value}")
+            logger.info(f"Camera {camera.GetCameraContext()} triggering mode is {camera.TriggerMode.Value}")
 
     def camera_information(self):
         """See list of options for this here: https://docs.baslerweb.com/pylonapi/net/T_Basler_Pylon_PLCamera"""
@@ -234,6 +249,7 @@ class MultiCameraRecording:
             logger.info(f"Cam {cam.GetCameraContext()} Actual FPS is {cam.ResultingFrameRate.Value}")
 
     def _turn_off_device_throughput_limit(self):
+        """The original setting (throughput limit off). Not called; _grab_frames uses _set_device_throughput_limit."""
         for cam in self.camera_array:
             cam.DeviceLinkThroughputLimitMode.SetValue("Off")
 
@@ -241,7 +257,7 @@ class MultiCameraRecording:
         for cam in self.camera_array:
             cam.StreamGrabber.MaxBufferSize.SetValue(1280*1024)
             cam.StreamGrabber.MaxTransferSize.SetValue(4*1024*1024)
-            print(f"Cam {cam.GetCameraContext()} max transfer size: {cam.StreamGrabber.MaxTransferSize.Value}")
+            logger.info(f"Cam {cam.GetCameraContext()} max transfer size: {cam.StreamGrabber.MaxTransferSize.Value}")
 
     def _device_link_info(self):
         for cam in self.camera_array:
@@ -249,9 +265,40 @@ class MultiCameraRecording:
             logger.info(f"Cam {cam.GetCameraContext()} device link speed {cam.DeviceLinkSpeed.Value}")
             logger.info(f"Cam {cam.GetCameraContext()} device link throughput limit {cam.DeviceLinkThroughputLimit.Value}")
 
-    def _turn_off_device_throughput_limit(self):
+    def _set_device_throughput_limit(self, limit_mb_per_s: float = DEVICE_LINK_THROUGHPUT_LIMIT_MB_PER_S):
+        """Turn the per-camera USB throughput limit on.
+
+        With the limit off, cameras burst frames at full link speed and, with several cameras running at once,
+        drop ~2% of frames with "Payload data has been discarded". With the limit on they pace transfers.
+        The acA2040-90umNIR cameras budget the limit against the unbinned 2048x2048 frame (~4.2 MB) even when
+        binning, so 90 fps needs ~380+ MB/s. 400 MB/s measured clean at 90 fps on 2026-12-06 (grab_drop_test.py).
+        """
         for cam in self.camera_array:
-            cam.DeviceLinkThroughputLimitMode.SetValue("Off")
+            cam.DeviceLinkThroughputLimitMode.SetValue("On")
+            cam.DeviceLinkThroughputLimit.SetValue(int(limit_mb_per_s * 1_000_000))
+            logger.info(
+                f"Cam {cam.GetCameraContext()} throughput limit {cam.DeviceLinkThroughputLimit.Value / 1e6:.0f} MB/s, "
+                f"resulting frame rate {cam.ResultingFrameRate.Value:.1f}"
+            )
+
+    def _hold_free_running_cameras(self) -> bool:
+        """Put free-running cameras in software-trigger mode so they take no frames while StartGrabbing runs.
+
+        Returns True if cameras were held (and must be released with _release_held_cameras after StartGrabbing).
+        With hardware triggering the cameras already wait for trigger pulses, so nothing is changed.
+        """
+        if getattr(self, "hardware_triggering", False):
+            return False
+        for cam in self.camera_array:
+            cam.TriggerSelector.Value = "FrameStart"
+            cam.TriggerSource.Value = "Software"
+            cam.TriggerMode.Value = "On"
+        return True
+
+    def _release_held_cameras(self):
+        """Switch held cameras back to free running, as close together in time as possible."""
+        for cam in self.camera_array:
+            cam.TriggerMode.Value = "Off"
 
     def pylon_internal_statistics(self):
         successful_recording = True
@@ -323,33 +370,24 @@ class MultiCameraRecording:
             frame_width = self.image_shapes[camera.GetCameraContext()].width
             frame_height = self.image_shapes[camera.GetCameraContext()].height
 
-            print(f"camera {index}: {frame_width}x{frame_height}")
-
             writer = (
                 ffmpeg
                 .input('pipe:', framerate=str(self.fps), format='rawvideo', pix_fmt='gray', s=f'{frame_width}x{frame_height}', hwaccel='auto')
                 .output(str(Path(output_folder) / file_name), 
-                    vcodec='libx264',
-                    # vcodec='h264_nvenc', 
-                    pix_fmt='yuv420p', 
-                    **{'preset': 'ultrafast', 
-                       'tune': 'zerolatency',
-                    #    'g': 30,
-                    #    'bf': 0,
-                    #    'bframes': 0,
-                    #    'thread_type': 'slice',
-                    }
-                    # **{'preset': 'p1'}
+                    vcodec=VIDEO_ENCODER,
+                    pix_fmt='yuv420p',
+                    **ENCODER_OPTIONS[VIDEO_ENCODER],
                 )
                 .overwrite_output()
                 .run_async(pipe_stdin=True, quiet=False)
             )
-            # change pipe size
             fd = writer.stdin.fileno()
-            pipe_size = 200000000
-            print(f"original pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
-            fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, pipe_size)
-            print(f"modified pipe size: {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)}")
+            if FFMPEG_PIPE_SIZE_BYTES is not None:
+                fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, FFMPEG_PIPE_SIZE_BYTES)
+            logger.info(
+                f"camera {index}: {frame_width}x{frame_height}, {VIDEO_ENCODER}, "
+                f"pipe size {fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ) / 2**20:.2f} MiB"
+            )
             self.video_writer_dict[index] = writer
 
         return self.video_writer_dict
@@ -362,12 +400,9 @@ class MultiCameraRecording:
     def write_frame_ffmpeg(self, frame: np.ndarray, cam_id: int, frame_number: int):
         if self.video_writer_dict is None:
             raise RuntimeError("Attempted to write frame before video writers were created")
-        # print(f"Writing frame to camera {cam_id}: shape={frame.shape}, dtype={frame.dtype}")
-        frame = frame.tobytes()
-
         writer = self.video_writer_dict[cam_id]
-
-        writer.stdin.write(frame)
+        # write the array's memory directly (no .tobytes() copy); frame must be C-contiguous, which pylon buffers are
+        writer.stdin.write(memoryview(frame).cast("B"))
 
 
     def get_timestamp_mapping(self) -> TimestampMapping:
@@ -385,27 +420,43 @@ class MultiCameraRecording:
         starting_timestamps = {camera.GetCameraContext(): camera.TimestampLatchValue.Value for camera in self.camera_array}
         timestamp_mapping = TimestampMapping(camera_timestamps=starting_timestamps)
         end = time.perf_counter_ns()
-        print(f"time from before latch to after timestamp mapping: {end - start} ns")
+        logger.debug(f"time from before latch to after timestamp mapping: {end - start} ns")
 
         return timestamp_mapping
 
     def _grab_frames(self, condition: Callable, number_of_frames: int):
         frame_counts = [0] * len(self.devices)
+        failed_counts = [0] * len(self.devices)
+        failure_times = [[] for _ in range(len(self.devices))]  # seconds since the loop started
+        # where the loop spends its time, in ns: waiting in RetrieveResult, result.Array, and writing to each ffmpeg pipe
+        time_retrieve_ns = 0
+        time_array_ns = 0
+        time_write_ns = [0] * len(self.devices)
         timestamps = np.zeros((len(self.devices), number_of_frames)) # how to handle this if we don't know number of frames in advance?
-        self._turn_off_device_throughput_limit()
+        self._set_device_throughput_limit()
         # self._set_max_transfer_size()
         total_start = time.perf_counter_ns()
         starting_timestamps = self.get_timestamp_mapping()
-        self._turn_off_device_throughput_limit()
-        self.camera_array.StartGrabbing()
         self._set_fps_during_grabbing()
+        # StartGrabbing allocates and queues MaxNumBuffer buffers per camera, which takes several seconds. Free-running
+        # cameras (no hardware trigger) start acquiring during it, fill the queue with a backlog before the loop below
+        # starts, and discard frames while it drains (2026-12-06). So hold them in software-trigger mode (no frames)
+        # during StartGrabbing, then switch them all to free running right before the loop.
+        cameras_held = self._hold_free_running_cameras()
+        start_grabbing = time.perf_counter()
+        self.camera_array.StartGrabbing()
+        logger.info(f"StartGrabbing took {time.perf_counter() - start_grabbing:.2f} s")
+        if cameras_held:
+            self._release_held_cameras()
         # self._device_link_info()
         logger.info("Starting recording...")
+        loop_start = time.perf_counter()
         while True:
             grab_start = time.perf_counter_ns()
             with self.camera_array.RetrieveResult(1000) as result:
                 if result.GrabSucceeded():
                     retrieve_time = (time.perf_counter_ns()-grab_start)
+                    time_retrieve_ns += retrieve_time
 
                     process_start = time.perf_counter_ns()
                     image_number = result.ImageNumber 
@@ -419,15 +470,17 @@ class MultiCameraRecording:
                         #     frame = self.rgb_converter.Convert(result)
                         #     image = frame.Array
                         # else:
+                        # Zero-copy: write straight from pylon's buffer to the ffmpeg pipe. result.Array and .tobytes()
+                        # each allocate a fresh 1 MB copy per frame, and on this machine allocating memory costs ~3 ms
+                        # per MB (2026-12-06), which made the loop too slow to keep up at 90 fps.
                         array_convert_start = time.perf_counter_ns()
-                        frame = result.Array
-                        array_convert_time = (time.perf_counter_ns() - array_convert_start)
-                        image_convert_start = time.perf_counter_ns()
-                        # image = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-                        image_convert_time = (time.perf_counter_ns() - image_convert_start)
-                        write_frame_start = time.perf_counter_ns()
-                        self.write_frame_ffmpeg(frame=frame, cam_id=cam_id, frame_number=frame_counts[cam_id])
-                        write_frame_time = (time.perf_counter_ns() - write_frame_start)
+                        with result.GetArrayZeroCopy() as frame:
+                            array_convert_time = (time.perf_counter_ns() - array_convert_start)
+                            write_frame_start = time.perf_counter_ns()
+                            self.write_frame_ffmpeg(frame=frame, cam_id=cam_id, frame_number=frame_counts[cam_id])
+                            write_frame_time = (time.perf_counter_ns() - write_frame_start)
+                        time_array_ns += array_convert_time
+                        time_write_ns[cam_id] += write_frame_time
                     except IndexError:
                         # TODO: dynamically resize timestamps array
                         pass  
@@ -445,15 +498,33 @@ class MultiCameraRecording:
                     #     Write Frame: {(write_frame_time / 1_000_000):.4f}ms
                     #     """)
                 else:
-                    logger.error(f"grab unsuccessful from camera {result.GetCameraContext()}")
-                    logger.error(f"error description: {result.GetErrorDescription()}")
-                    logger.error(f"failure timestamp: {result.GetTimeStamp()}")
+                    # Don't print every failure to the console: printing slows this loop, which causes more drops.
+                    failed_cam = result.GetCameraContext()
+                    failed_counts[failed_cam] += 1
+                    failure_times[failed_cam].append(time.perf_counter() - loop_start)
+                    if failed_counts[failed_cam] == 1:
+                        logger.error(f"first failed grab from camera {failed_cam}: {result.GetErrorDescription()}")
+                    logger.debug(f"grab unsuccessful from camera {failed_cam}: {result.GetErrorDescription()} "
+                                 f"(timestamp {result.GetTimeStamp()})")
 
 
 
         # TODO: would we get better failure handling if this were in a finally clause on the while loop?
-        self.release_video_writers_ffmpeg()
+        # Stop grabbing BEFORE closing the writers: closing waits for ffmpeg to finish encoding (seconds), and cameras
+        # still grabbing meanwhile fill the buffers and get counted as dropped frames even though recording is over.
+        loop_duration = time.perf_counter() - loop_start
         self.camera_array.StopGrabbing()
+        self.release_video_writers_ffmpeg()
+        logger.info(f"recording loop ran {loop_duration:.1f} s; failed grabs per camera: {failed_counts}")
+        logger.info(
+            f"loop time spent: waiting for frames {time_retrieve_ns / 1e9:.1f} s, result.Array {time_array_ns / 1e9:.1f} s, "
+            f"writing to ffmpeg per camera {[round(t / 1e9, 1) for t in time_write_ns]} s"
+        )
+        for cam_id, times in enumerate(failure_times):
+            if times:
+                per_second = np.bincount(np.array(times, dtype=int))
+                busiest = {int(sec): int(n) for sec, n in enumerate(per_second) if n}
+                logger.info(f"camera {cam_id} failures by second since start: {busiest}")
         final_timestamps = self.get_timestamp_mapping()
         self.save_timestamps(timestamps=timestamps, starting_mapping=starting_timestamps, ending_mapping=final_timestamps)
         logger.info(f"frame counts: {frame_counts}")
@@ -529,11 +600,11 @@ if __name__=="__main__":
 
 
     
-    recording_name = "calibration" #P: postnatal day (age), EO: eyes open day (how long)
+    # recording_name = "calibration" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_416_P51_E12" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_407_P47_E14" #P: postnatal day (age), EO: eyes open day (how long)
     #recording_name = "ferret_403_P51_E9" #P: postnatal day (age), EO: eyes open day (how long)
-    #recording_name = "TEST"
+    recording_name = "MORE_TEST"
     #recording_name = "exp3_0.1hz_pitch_05-04-26"
 
 
@@ -547,7 +618,7 @@ if __name__=="__main__":
 
     mcr.set_image_resolution(binning_factor=2)
     
-    mcr.set_hardware_triggering(hardware_triggering=True)
+    mcr.set_hardware_triggering(hardware_triggering=False)  # TODO: back to True once the hardware triggers are running again
 
     for index, camera in enumerate(mcr.camera_array):
         match mcr.devices[index].GetSerialNumber():
@@ -579,8 +650,8 @@ if __name__=="__main__":
 
     mcr.create_video_writers_ffmpeg()
     # mcr.grab_n_frames(1)  # Divide frames by fps to get time
-    # mcr.grab_n_seconds(2.5*60)
-    mcr.grab_until_input()  # press enter to stop recording, will run until enter is pressed
+    mcr.grab_n_seconds(1*60)
+    # mcr.grab_until_input()  # press enter to stop recording, will run until enter is pressed
 
 
     mcr.close_camera_array()
