@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Snapshot of the lab PC's state, to track why recording performance degrades between reboots.
+# Run it when no recording is going: right after a reboot, then after each recording.
+#
+#   bash python_code/cameras/diagnostics/system_health_report.sh
+#
+# Prints a report and appends one line per run to $HISTORY_FILE, then shows the recent history
+# so you can see which numbers grow from run to run.
+
+set -u
+
+HISTORY_FILE="${HISTORY_FILE:-$HOME/recordings/basler_logs/system_health_history.tsv}"
+PYTHON="${PYTHON:-python3}"
+
+mkdir -p "$(dirname "$HISTORY_FILE")"
+
+meminfo_kb() { awk -v key="$1:" '$1 == key {print $2}' /proc/meminfo; }
+cgroup_stat() { awk -v key="$1" '$1 == key {print $2}' /sys/fs/cgroup/cgroup.stat; }
+
+now="$(date '+%Y-%m-%d %H:%M:%S')"
+uptime_h="$(awk '{printf "%.1f", $1/3600}' /proc/uptime)"
+
+echo "=== system health report: $now (up ${uptime_h} h) ==="
+
+# 1. Recording-related processes still alive (there should be none if no recording is running)
+echo
+echo "--- leftover recording processes (should be empty when not recording) ---"
+leftovers="$(ps -eo pid,etimes,stat,comm,args --no-headers | awk '$4 ~ /^(ffmpeg|python|python3)$/ && $0 ~ /ffmpeg|multicamera|pylon|grab_drop/' | grep -v system_health_report)"
+if [ -n "$leftovers" ]; then
+    echo "  PID  AGE(s) STAT COMMAND"
+    echo "$leftovers" | cut -c1-160
+    n_leftover="$(echo "$leftovers" | wc -l)"
+else
+    echo "  none"
+    n_leftover=0
+fi
+
+# 2. Kernel bookkeeping that can build up between reboots
+echo
+echo "--- cgroups (nr_dying_descendants growing run to run = leftover kernel bookkeeping) ---"
+cgroups_live="$(cgroup_stat nr_descendants)"
+cgroups_dying="$(cgroup_stat nr_dying_descendants)"
+echo "  live: $cgroups_live   dying: $cgroups_dying"
+
+echo
+echo "--- kernel memory (growing run to run = memory not given back) ---"
+sunreclaim_mb=$(( $(meminfo_kb SUnreclaim) / 1024 ))
+percpu_mb=$(( $(meminfo_kb Percpu) / 1024 ))
+pagetables_mb=$(( $(meminfo_kb PageTables) / 1024 ))
+free_gb=$(( $(meminfo_kb MemAvailable) / 1024 / 1024 ))
+echo "  SUnreclaim: ${sunreclaim_mb} MB   Percpu: ${percpu_mb} MB   PageTables: ${pagetables_mb} MB   available: ${free_gb} GB"
+
+# 3. Memory speed: the copy that needs fresh memory is the one that got slow
+echo
+echo "--- memory copy speed (1 MB) ---"
+copy_times="$("$PYTHON" - <<'EOF'
+import time
+import numpy as np
+a = np.ones(1 << 20, np.uint8)
+t = time.perf_counter(); [a.copy() for _ in range(2000)]; fresh = (time.perf_counter() - t) / 2
+b = np.empty_like(a)
+t = time.perf_counter(); [np.copyto(b, a) for _ in range(2000)]; reuse = (time.perf_counter() - t) / 2
+print(f"{fresh:.3f} {reuse:.3f}")
+EOF
+)"
+copy_fresh="${copy_times% *}"
+copy_reuse="${copy_times#* }"
+echo "  into fresh memory: ${copy_fresh} ms   into existing memory: ${copy_reuse} ms"
+echo "  (fresh well above ~0.5 ms, or existing above ~0.05 ms, = machine in its slow state)"
+
+# 4. Things that reset on reboot and matter for recording
+echo
+echo "--- settings ---"
+governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo '?')"
+ftdi_latency="$(cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer 2>/dev/null || echo 'n/a')"
+echo "  CPU governor: $governor   ttyUSB0 latency_timer: $ftdi_latency (should be 1 if you use that device)"
+
+# 5. History
+if [ ! -f "$HISTORY_FILE" ]; then
+    printf "time\tuptime_h\tleftover_procs\tcgroups_dying\tsunreclaim_mb\tpercpu_mb\tcopy_fresh_ms\tcopy_reuse_ms\n" > "$HISTORY_FILE"
+fi
+printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$now" "$uptime_h" "$n_leftover" "$cgroups_dying" "$sunreclaim_mb" "$percpu_mb" "$copy_fresh" "$copy_reuse" >> "$HISTORY_FILE"
+
+echo
+echo "--- recent history ($HISTORY_FILE) ---"
+{ head -1 "$HISTORY_FILE"; tail -n +2 "$HISTORY_FILE" | tail -10; } | column -t -s $'\t'
