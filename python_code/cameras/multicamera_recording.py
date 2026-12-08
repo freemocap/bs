@@ -265,23 +265,44 @@ class MultiCameraRecording:
         return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
 
     def report_dropped_frames(self, dropped_frames: list[list[tuple[int, float]]], loop_duration: float):
-        """Log which frames each camera dropped, and save the full list to dropped_frames.json in the output folder."""
-        logger.info(f"recording loop ran {loop_duration:.1f} s; dropped frames per camera: {[len(d) for d in dropped_frames]}")
-        report = {}
+        """Save the full per-camera dropped frame lists to dropped_frames.json in the output folder, and log a short summary.
+
+        The full lists go only to the json: with many drops, logging them floods the terminal.
+        """
+        counts = [len(d) for d in dropped_frames]
+        logger.info(f"recording loop ran {loop_duration:.1f} s; dropped frames per camera: {counts}")
+        time_to_first_drop = {cam_id: round(drops[0][1], 3) for cam_id, drops in enumerate(dropped_frames) if drops}
+
+        cameras = {}
         for cam_id, drops in enumerate(dropped_frames):
-            serial = self.devices[cam_id].GetSerialNumber()
             image_numbers = [image_number for image_number, _ in drops]
             seconds = [round(t, 3) for _, t in drops]
-            report[cam_id] = {"serial_number": serial, "count": len(drops), "image_numbers": image_numbers, "seconds_since_start": seconds}
-            if drops:
-                per_second = np.bincount(np.array(seconds, dtype=int))
-                logger.info(
-                    f"camera {cam_id} ({serial}) dropped {len(drops)} frames, first at {seconds[0]:.1f} s, "
-                    f"last at {seconds[-1]:.1f} s; image numbers: {self._as_ranges(image_numbers)}"
-                )
-                logger.info(f"camera {cam_id} drops per second since start: { {s: int(n) for s, n in enumerate(per_second) if n} }")
-        with open(self.output_path / "dropped_frames.json", mode="w") as f:
+            per_second = np.bincount(np.array(seconds, dtype=int)) if drops else np.array([], dtype=int)
+            cameras[cam_id] = {
+                "serial_number": self.devices[cam_id].GetSerialNumber(),
+                "count": len(drops),
+                "first_drop_s": seconds[0] if drops else None,
+                "last_drop_s": seconds[-1] if drops else None,
+                "image_number_ranges": self._as_ranges(image_numbers),
+                "drops_per_second_since_start": {s: int(n) for s, n in enumerate(per_second) if n},
+                "image_numbers": image_numbers,
+                "seconds_since_start": seconds,
+            }
+
+        report = {
+            "loop_duration_s": round(loop_duration, 3),
+            "time_to_first_dropped_frame_s": time_to_first_drop,
+            "dropped_frame_counts": counts,
+            "cameras": cameras,
+        }
+        report_path = self.output_path / "dropped_frames.json"
+        with open(report_path, mode="w") as f:
             json.dump(report, f, indent=4)
+
+        if time_to_first_drop:
+            logger.info(f"full dropped frame lists saved to {report_path}")
+            for cam_id, first_drop in time_to_first_drop.items():
+                logger.info(f"camera {cam_id} ({cameras[cam_id]['serial_number']}): time to first dropped frame {first_drop:.1f} s ({counts[cam_id]} dropped)")
 
     def pylon_internal_statistics(self):
         successful_recording = True
@@ -498,8 +519,9 @@ class MultiCameraRecording:
         final_timestamps = self.get_timestamp_mapping()
         self.save_timestamps(timestamps=timestamps, starting_mapping=starting_timestamps, ending_mapping=final_timestamps)
         logger.info(f"frame counts: {frame_counts}")
-        self.report_dropped_frames(dropped_frames=dropped_frames, loop_duration=loop_duration)
         mcr.pylon_internal_statistics()
+        # last, so the time to first dropped frame per camera is the final thing printed
+        self.report_dropped_frames(dropped_frames=dropped_frames, loop_duration=loop_duration)
 
     def grab_n_frames(self, number_of_frames: int):
         self._grab_frames(condition=lambda frame_counts: min(frame_counts) >= number_of_frames, number_of_frames=number_of_frames)
