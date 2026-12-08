@@ -2,14 +2,18 @@
 # Snapshot of the lab PC's state, to track why recording performance degrades between reboots.
 # Run it when no recording is going: right after a reboot, then after each recording.
 #
-#   bash python_code/cameras/diagnostics/system_health_report.sh
+#   sudo bash python_code/cameras/diagnostics/system_health_report.sh
+#
+# With sudo it also lists the kernel's largest memory caches (slabs), which shows WHICH kernel memory grows.
 #
 # Prints a report and appends one line per run to $HISTORY_FILE, then shows the recent history
 # so you can see which numbers grow from run to run.
 
 set -u
 
-HISTORY_FILE="${HISTORY_FILE:-$HOME/recordings/basler_logs/system_health_history.tsv}"
+# Under sudo, $HOME is root's: keep using the lab user's history file.
+REAL_HOME="$(getent passwd "${SUDO_USER:-$USER}" | cut -d: -f6)"
+HISTORY_FILE="${HISTORY_FILE:-$REAL_HOME/recordings/basler_logs/system_health_history.tsv}"
 PYTHON="${PYTHON:-python3}"
 
 mkdir -p "$(dirname "$HISTORY_FILE")"
@@ -50,6 +54,18 @@ pagetables_mb=$(( $(meminfo_kb PageTables) / 1024 ))
 free_gb=$(( $(meminfo_kb MemAvailable) / 1024 / 1024 ))
 echo "  SUnreclaim: ${sunreclaim_mb} MB   Percpu: ${percpu_mb} MB   PageTables: ${pagetables_mb} MB   available: ${free_gb} GB"
 
+# 2b. Which kernel caches are biggest (needs root to read /proc/slabinfo)
+echo
+if [ -r /proc/slabinfo ]; then
+    echo "--- largest kernel caches (run to run, look for one that keeps growing; iova/iommu = IOMMU mappings) ---"
+    awk 'NR > 2 {printf "%10.1f MB  %s\n", $3 * $4 / 1048576, $1}' /proc/slabinfo | sort -rn | head -8
+    iommu_slab_mb="$(awk 'NR > 2 && $1 ~ /iova|iommu/ {s += $3 * $4} END {printf "%.1f", s / 1048576}' /proc/slabinfo)"
+    echo "  IOMMU-related caches total: ${iommu_slab_mb} MB"
+else
+    echo "--- largest kernel caches: run with sudo to see these ---"
+    iommu_slab_mb="n/a"
+fi
+
 # 3. Memory speed: the copy that needs fresh memory is the one that got slow
 echo
 echo "--- memory copy speed (1 MB) ---"
@@ -76,10 +92,15 @@ ftdi_latency="$(cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer 2>/dev/nul
 echo "  CPU governor: $governor   ttyUSB0 latency_timer: $ftdi_latency (should be 1 if you use that device)"
 
 # 5. History
+header="time\tuptime_h\tleftover_procs\tcgroups_dying\tsunreclaim_mb\tpercpu_mb\tcopy_fresh_ms\tcopy_reuse_ms\tiommu_slab_mb"
 if [ ! -f "$HISTORY_FILE" ]; then
-    printf "time\tuptime_h\tleftover_procs\tcgroups_dying\tsunreclaim_mb\tpercpu_mb\tcopy_fresh_ms\tcopy_reuse_ms\n" > "$HISTORY_FILE"
+    printf "%b\n" "$header" > "$HISTORY_FILE"
+elif ! head -1 "$HISTORY_FILE" | grep -q iommu_slab_mb; then
+    sed -i "1s/.*/$header/" "$HISTORY_FILE"  # older files lack the newest column
 fi
-printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$now" "$uptime_h" "$n_leftover" "$cgroups_dying" "$sunreclaim_mb" "$percpu_mb" "$copy_fresh" "$copy_reuse" >> "$HISTORY_FILE"
+printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$now" "$uptime_h" "$n_leftover" "$cgroups_dying" "$sunreclaim_mb" "$percpu_mb" "$copy_fresh" "$copy_reuse" "$iommu_slab_mb" >> "$HISTORY_FILE"
+# keep the file owned by the lab user, so runs without sudo can still append to it
+[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER": "$HISTORY_FILE"
 
 echo
 echo "--- recent history ($HISTORY_FILE) ---"
