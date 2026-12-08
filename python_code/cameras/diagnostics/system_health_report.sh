@@ -54,6 +54,22 @@ pagetables_mb=$(( $(meminfo_kb PageTables) / 1024 ))
 free_gb=$(( $(meminfo_kb MemAvailable) / 1024 / 1024 ))
 echo "  SUnreclaim: ${sunreclaim_mb} MB   Percpu: ${percpu_mb} MB   PageTables: ${pagetables_mb} MB   available: ${free_gb} GB"
 
+# 2a. Page cache and fragmentation. Writing hundreds of GB of video fills RAM with file cache: "available" stays
+# high, but truly free memory, and especially free 2 MB blocks, run out, so every fresh allocation has to
+# reclaim or compact memory first. That slows down with use and resets on reboot or after dropping caches.
+echo
+echo "--- page cache and fragmentation (memfree / free 2MB blocks shrinking, stalls growing = memory pressure) ---"
+memfree_gb=$(( $(meminfo_kb MemFree) / 1024 / 1024 ))
+cached_gb=$(( $(meminfo_kb Cached) / 1024 / 1024 ))
+# /proc/buddyinfo columns 5.. are free blocks of order 0..10; order 9 = 2 MB, order 10 = 4 MB
+free_2mb_gb="$(awk '{s += $14 * 2 + $15 * 4} END {printf "%.0f", s / 1024}' /proc/buddyinfo)"
+vmstat_sum() { awk -v pat="$1" '$1 ~ pat {s += $2} END {print s + 0}' /proc/vmstat; }
+compact_stall="$(vmstat_sum '^compact_stall$')"
+alloc_stall="$(vmstat_sum '^allocstall_')"
+thp_fallback="$(vmstat_sum '^thp_fault_fallback$')"
+echo "  MemFree: ${memfree_gb} GB   file cache: ${cached_gb} GB   free in 2MB+ blocks: ${free_2mb_gb} GB"
+echo "  since boot: compaction stalls: ${compact_stall}   reclaim stalls: ${alloc_stall}   huge page fallbacks: ${thp_fallback}"
+
 # 2b. Which kernel caches are biggest (needs root to read /proc/slabinfo)
 echo
 if [ -r /proc/slabinfo ]; then
@@ -89,16 +105,20 @@ echo
 echo "--- settings ---"
 governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo '?')"
 ftdi_latency="$(cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer 2>/dev/null || echo 'n/a')"
-echo "  CPU governor: $governor   ttyUSB0 latency_timer: $ftdi_latency (should be 1 if you use that device)"
+echo "  CPU governor: $governor (should be performance)   ttyUSB0 latency_timer: $ftdi_latency (should be 1 if you use that device)"
+thp_enabled="$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
+thp_defrag="$(cat /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null)"
+echo "  huge pages enabled: $thp_enabled   defrag: $thp_defrag"
+echo "  zone_reclaim_mode: $(cat /proc/sys/vm/zone_reclaim_mode) (should be 0)   min_free_kbytes: $(cat /proc/sys/vm/min_free_kbytes)"
 
 # 5. History
-header="time\tuptime_h\tleftover_procs\tcgroups_dying\tsunreclaim_mb\tpercpu_mb\tcopy_fresh_ms\tcopy_reuse_ms\tiommu_slab_mb"
+header="time\tuptime_h\tleftover_procs\tcgroups_dying\tsunreclaim_mb\tpercpu_mb\tcopy_fresh_ms\tcopy_reuse_ms\tiommu_slab_mb\tmemfree_gb\tcached_gb\tfree_2mb_gb\tcompact_stall\talloc_stall\tthp_fallback"
 if [ ! -f "$HISTORY_FILE" ]; then
     printf "%b\n" "$header" > "$HISTORY_FILE"
-elif ! head -1 "$HISTORY_FILE" | grep -q iommu_slab_mb; then
+elif ! head -1 "$HISTORY_FILE" | grep -q thp_fallback; then
     sed -i "1s/.*/$header/" "$HISTORY_FILE"  # older files lack the newest column
 fi
-printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$now" "$uptime_h" "$n_leftover" "$cgroups_dying" "$sunreclaim_mb" "$percpu_mb" "$copy_fresh" "$copy_reuse" "$iommu_slab_mb" >> "$HISTORY_FILE"
+printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$now" "$uptime_h" "$n_leftover" "$cgroups_dying" "$sunreclaim_mb" "$percpu_mb" "$copy_fresh" "$copy_reuse" "$iommu_slab_mb" "$memfree_gb" "$cached_gb" "$free_2mb_gb" "$compact_stall" "$alloc_stall" "$thp_fallback" >> "$HISTORY_FILE"
 # keep the file owned by the lab user, so runs without sudo can still append to it
 [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER": "$HISTORY_FILE"
 
