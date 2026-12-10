@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from python_code.kinematics_core.quaternion_model import Quaternion
 from python_code.kinematics_core.reference_geometry_model import ReferenceGeometry
 from python_code.rigid_body_solver.core.calculate_reference_geometry import estimate_reference_geometry
+from python_code.rigid_body_solver.core.initialization import initialize_poses
 
 logger = logging.getLogger(__name__)
 
@@ -294,12 +295,26 @@ def optimize_rigid_body(
     logger.info("\nInitializing poses...")
     poses: list[tuple[NDArray[np.float64], NDArray[np.float64]]] = []
 
+    last_good_quaternion = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    last_good_translation = np.zeros(3, dtype=np.float64)
     for frame_idx in range(n_frames):
-        quat_ceres = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
-        translation = np.nanmean(original_trajectories[frame_idx], axis=0)
-        if np.isnan(translation).any():
-            translation = np.zeros(3, dtype=np.float64)
-        poses.append((quat_ceres, translation))
+        try:
+            quaternion, translation = initialize_poses(
+                X=original_trajectories[frame_idx],
+                Y=reference_geometry_array
+            )
+            # Kabsch can return positive or negative quaternion that represent the same rotation
+            # here we prevent frame over frame sign flips to keep smooth rotations
+            if np.dot(quaternion, last_good_quaternion) < 0:
+                quaternion = -quaternion
+            last_good_quaternion = quaternion
+            last_good_translation = translation
+        except RuntimeError:
+            quaternion = last_good_quaternion.copy()
+            translation = np.nanmean(original_trajectories[frame_idx], axis=0)
+            if np.isnan(translation).any():
+                translation = last_good_translation.copy()
+        poses.append((quaternion, translation))
 
     # =========================================================================
     # BUILD OPTIMIZATION PROBLEM

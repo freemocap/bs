@@ -224,7 +224,7 @@ def run_ferret_skull_solver(
         output_dir=output_dir,
         rigid_body_name="skull",
         optimization=OptimizationConfig(
-            max_iter=100,
+            max_iter=500,
             lambda_data=100.0, # How much should we weight the measured data?
             lambda_trans_smooth=300.0, # How much should we weight translational smoothness?
             lambda_rot_smooth=500.0,  # How much should we weight rotational smoothness?
@@ -340,5 +340,5 @@ def run_ferret_skull_solver_from_recording_folder(
 
 
 if __name__ == "__main__":
-    recording_folder = Path(r"D:\bs\ferret_recordings\2025-07-11_ferret_757_EyeCameras_P43_E15__1")
+    recording_folder = RecordingFolder.from_folder_path(Path("/Users/philipqueen/session_2025-10-12_ferret_402_E03/full_recording/"))
     run_ferret_skull_solver_from_recording_folder(recording_folder)
