@@ -1,4 +1,3 @@
-from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 from python_code.kinematics_core.rigid_body_kinematics_model import RigidBodyKinematics
@@ -24,14 +23,16 @@ if __name__ == "__main__":
     quaternions = skull.quaternions_wxyz
 
     # compute quaternioln angles, vectorized
-    q_prev_to_q_current = angle_between(q[1:-1], q[:-2])
-    q_current_to_q_next = angle_between(q[1:-1], q[2:])
-    q_prev_to_q_next = angle_between(q[:-2], q[2:])
+    q_prev_to_q_current = relative_angle(quaternions[1:-1], quaternions[:-2])
+    q_current_to_q_next = relative_angle(quaternions[1:-1], quaternions[2:])
+    q_prev_to_q_next = relative_angle(quaternions[:-2], quaternions[2:])
 
     discrepancy = q_prev_to_q_current + q_current_to_q_next - q_prev_to_q_next
     med = np.median(discrepancy)
-    mad = np.median(np.abs(discrepancy - med)) * 1.4826
-    multiplier = 5
+    mad = np.median(np.abs(discrepancy - med))
+    std = mad * 1.4826  # this scales MAD to the standard deviation for normal distributions
+    multiplier = 5  # set our cutoff to this many standard deviations
     jump_frames = np.where(discrepancy > med + (multiplier * mad))[0] + 1
+    # +1 aligns the frames with the original frame number
 
-    print(f"number of jump frames for recording {recording.name} is {jump_frames}")
+    print(f"number of jump frames for recording {recording.name} is {jump_frames.shape[0]}")

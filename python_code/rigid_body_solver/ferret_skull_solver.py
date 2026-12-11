@@ -340,5 +340,5 @@ def run_ferret_skull_solver_from_recording_folder(
 
 
 if __name__ == "__main__":
-    recording_folder = RecordingFolder.from_folder_path(Path("/Users/philipqueen/session_2025-10-16_ferret_402_EO7/full_recording/"))
+    recording_folder = RecordingFolder.from_folder_path(Path("/Users/philipqueen/session_2025-10-13_ferret_402_E04/full_recording"))
     run_ferret_skull_solver_from_recording_folder(recording_folder)
