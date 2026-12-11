@@ -62,7 +62,7 @@ class RecordingFolder(BaseModel):
         #     raise ValueError(f"Folder does not contain mocap_data: {folder}")
         # if not (folder / "eye_data").exists():
         #     raise ValueError(f"Folder does not contain eye_data: {folder}")
-        
+
         left_eye_name = "left_eye"
         right_eye_name = "right_eye"
 
@@ -76,79 +76,79 @@ class RecordingFolder(BaseModel):
             right_eye_name=right_eye_name
         )
 
-        match expected_processing_step:
-            case PipelineStep.GAZE_POST_PROCESSED:
-                try:
-                    recording_folder.check_gaze_postprocessing()
-                    recording_folder.processing_step = PipelineStep.GAZE_POST_PROCESSED
-                    print(f"Folder is post-processed: {folder}")
-                except ValueError as e:
-                    print(f"Folder is not post-processed: {e}")
-                    raise ValueError(
-                        f"Folder is not post-processed: {folder}"
-                    )
-            case PipelineStep.SKULL_POST_PROCESSED:
-                try:
-                    recording_folder.check_skull_postprocessing()
-                    recording_folder.processing_step = PipelineStep.SKULL_POST_PROCESSED
-                    print(f"Folder is skull-post-processed: {folder}")
-                except ValueError as e:
-                    print(f"Folder is not skull-post-processed: {e}")
-                    raise ValueError(
-                        f"Folder is not skull-post-processed: {folder}"
-                    )
-            case PipelineStep.EYE_POST_PROCESSED:
-                try:
-                    recording_folder.check_eye_postprocessing()
-                    recording_folder.processing_step = PipelineStep.EYE_POST_PROCESSED
-                    print(f"Folder is eye-post-processed: {folder}")
-                except ValueError as e:
-                    print(f"Folder is not eye-post-processed: {e}")
-                    raise ValueError(
-                        f"Folder is not eye-post-processed: {folder}"
-                    )
-            case PipelineStep.TRIANGULATED:
-                try:
-                    recording_folder.check_triangulation()
-                    recording_folder.processing_step = PipelineStep.TRIANGULATED
-                    print(f"Folder is triangulated: {folder}")
-                except ValueError as e:
-                    print(f"Folder is not triangulated: {e}")
-                    raise ValueError(
-                        f"Folder is not triangulated: {folder}"
-                    )
-            case PipelineStep.DLCED:
-                try:
-                    recording_folder.check_dlc_output()
-                    recording_folder.processing_step = PipelineStep.DLCED
-                    print(f"Folder is DLCed: {folder}")
-                except ValueError as e:
-                    print(f"Folder is not DLCed: {e}")
-                    raise ValueError(
-                        f"Folder is not DLCed: {folder}"
-                    )
-            case PipelineStep.SYNCHRONIZED:
-                try:
-                    recording_folder.check_synchronization()
-                    recording_folder.processing_step = PipelineStep.SYNCHRONIZED
-                except ValueError as e:
-                    print(f"Folder is not synchronized: {e}")
-                    raise ValueError(
-                        f"Folder is not synchronized: {folder}"
-                    )
-            case PipelineStep.RAW:
-                pass
-            case _:
-                raise ValueError(f"Unknown processing step: {expected_processing_step}")
+        # match expected_processing_step:
+        #     case PipelineStep.GAZE_POST_PROCESSED:
+        #         try:
+        #             recording_folder.check_gaze_postprocessing()
+        #             recording_folder.processing_step = PipelineStep.GAZE_POST_PROCESSED
+        #             print(f"Folder is post-processed: {folder}")
+        #         except ValueError as e:
+        #             print(f"Folder is not post-processed: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not post-processed: {folder}"
+        #             )
+        #     case PipelineStep.SKULL_POST_PROCESSED:
+        #         try:
+        #             recording_folder.check_skull_postprocessing()
+        #             recording_folder.processing_step = PipelineStep.SKULL_POST_PROCESSED
+        #             print(f"Folder is skull-post-processed: {folder}")
+        #         except ValueError as e:
+        #             print(f"Folder is not skull-post-processed: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not skull-post-processed: {folder}"
+        #             )
+        #     case PipelineStep.EYE_POST_PROCESSED:
+        #         try:
+        #             recording_folder.check_eye_postprocessing()
+        #             recording_folder.processing_step = PipelineStep.EYE_POST_PROCESSED
+        #             print(f"Folder is eye-post-processed: {folder}")
+        #         except ValueError as e:
+        #             print(f"Folder is not eye-post-processed: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not eye-post-processed: {folder}"
+        #             )
+        #     case PipelineStep.TRIANGULATED:
+        #         try:
+        #             recording_folder.check_triangulation()
+        #             recording_folder.processing_step = PipelineStep.TRIANGULATED
+        #             print(f"Folder is triangulated: {folder}")
+        #         except ValueError as e:
+        #             print(f"Folder is not triangulated: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not triangulated: {folder}"
+        #             )
+        #     case PipelineStep.DLCED:
+        #         try:
+        #             recording_folder.check_dlc_output()
+        #             recording_folder.processing_step = PipelineStep.DLCED
+        #             print(f"Folder is DLCed: {folder}")
+        #         except ValueError as e:
+        #             print(f"Folder is not DLCed: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not DLCed: {folder}"
+        #             )
+        #     case PipelineStep.SYNCHRONIZED:
+        #         try:
+        #             recording_folder.check_synchronization()
+        #             recording_folder.processing_step = PipelineStep.SYNCHRONIZED
+        #         except ValueError as e:
+        #             print(f"Folder is not synchronized: {e}")
+        #             raise ValueError(
+        #                 f"Folder is not synchronized: {folder}"
+        #             )
+        #     case PipelineStep.RAW:
+        #         pass
+        #     case _:
+        #         raise ValueError(f"Unknown processing step: {expected_processing_step}")
 
         return recording_folder
-    
+
     @property
     def calibration_folder(self) -> Path | None:
         calibration_folder = self.base_recordings_folder / "calibration"
 
         return calibration_folder if calibration_folder.exists() else None
-    
+
     @property
     def calibration_videos(self) -> Path | None:
         calibration_videos = self.calibration_folder / "synchronized_corrected_videos" if self.calibration_folder else None
@@ -215,7 +215,7 @@ class RecordingFolder(BaseModel):
         left_eye_data_csv = self.eye_output_data / f"{self.left_eye_name}_data.csv" if self.eye_output_data else None
 
         return left_eye_data_csv if left_eye_data_csv and left_eye_data_csv.exists() else None
-    
+
     @property
     def right_eye_data_csv(self) -> Path | None:
         right_eye_data_csv = self.eye_output_data / f"{self.right_eye_name}_data.csv" if self.eye_output_data else None
@@ -447,7 +447,7 @@ class RecordingFolder(BaseModel):
             self.mocap_output_data / "dlc" if self.mocap_output_data else None
         )
         return mocap_3d_data if mocap_3d_data and mocap_3d_data.exists() else None
-    
+
     @property
     def toy_3d_data(self) -> Path | None:
         toy_3d_data = (
@@ -487,7 +487,7 @@ class RecordingFolder(BaseModel):
             if skull_kinematics and skull_kinematics.exists()
             else None
         )
-    
+
     @property
     def skull_kinematics_csv(self) -> Path | None:
         skull_kinematics_csv = self.skull_kinematics / "skull_kinematics.csv" if self.skull_kinematics else None
@@ -496,7 +496,7 @@ class RecordingFolder(BaseModel):
             if skull_kinematics_csv and skull_kinematics_csv.exists()
             else None
         )
-    
+
     @property
     def skull_reference_geometry(self) -> Path | None:
         skull_reference_geometry = self.skull_kinematics / "skull_reference_geometry.json" if self.skull_kinematics else None
@@ -514,7 +514,7 @@ class RecordingFolder(BaseModel):
             if left_eye_kinematics and left_eye_kinematics.exists()
             else None
         )
-    
+
     @property
     def left_eye_kinematics_csv(self) -> Path | None:
         left_eye_kinematics_csv = self.left_eye_kinematics / "left_eye_kinematics.csv" if self.left_eye_kinematics else None
@@ -523,7 +523,7 @@ class RecordingFolder(BaseModel):
             if left_eye_kinematics_csv and left_eye_kinematics_csv.exists()
             else None
         )
-    
+
     @property
     def left_eye_reference_geometry(self) -> Path | None:
         left_eye_reference_geometry = self.left_eye_kinematics / "left_eye_reference_geometry.json" if self.left_eye_kinematics else None
@@ -532,7 +532,7 @@ class RecordingFolder(BaseModel):
             if left_eye_reference_geometry and left_eye_reference_geometry.exists()
             else None
         )
-    
+
     @property
     def left_eye_resampled_trajectories(self) -> Path | None:
         left_eye_resampled_trajectories = self.left_eye_kinematics / "left_eye_trajectories_resampled.csv" if self.left_eye_kinematics else None
@@ -541,7 +541,7 @@ class RecordingFolder(BaseModel):
             if left_eye_resampled_trajectories and left_eye_resampled_trajectories.exists()
             else None
         )
-    
+
     @property
     def right_eye_kinematics(self) -> Path | None:
         right_eye_kinematics = self.analyzable_output / "right_eye_kinematics" if self.analyzable_output else None
@@ -550,7 +550,7 @@ class RecordingFolder(BaseModel):
             if right_eye_kinematics and right_eye_kinematics.exists()
             else None
         )
-    
+
     @property
     def right_eye_kinematics_csv(self) -> Path | None:
         right_eye_kinematics_csv = self.right_eye_kinematics / "right_eye_kinematics.csv" if self.right_eye_kinematics else None
@@ -559,7 +559,7 @@ class RecordingFolder(BaseModel):
             if right_eye_kinematics_csv and right_eye_kinematics_csv.exists()
             else None
         )
-    
+
     @property
     def right_eye_reference_geometry(self) -> Path | None:
         right_eye_reference_geometry = self.right_eye_kinematics / "right_eye_reference_geometry.json" if self.right_eye_kinematics else None
@@ -568,7 +568,7 @@ class RecordingFolder(BaseModel):
             if right_eye_reference_geometry and right_eye_reference_geometry.exists()
             else None
         )
-    
+
     @property
     def right_eye_resampled_trajectories(self) -> Path | None:
         right_eye_resampled_trajectories = self.right_eye_kinematics / "right_eye_trajectories_resampled.csv" if self.right_eye_kinematics else None
@@ -577,7 +577,7 @@ class RecordingFolder(BaseModel):
             if right_eye_resampled_trajectories and right_eye_resampled_trajectories.exists()
             else None
         )
-    
+
     @property
     def gaze_kinematics(self) -> Path | None:
         gaze_kinematics = self.analyzable_output / "gaze_kinematics" if self.analyzable_output else None
@@ -595,7 +595,7 @@ class RecordingFolder(BaseModel):
             if left_gaze_kinematics_csv and left_gaze_kinematics_csv.exists()
             else None
         )
-    
+
     @property
     def right_gaze_kinematics_csv(self) -> Path | None:
         right_gaze_kinematics_csv = self.gaze_kinematics / "right_gaze_kinematics.csv" if self.gaze_kinematics else None
@@ -613,7 +613,7 @@ class RecordingFolder(BaseModel):
             if left_gaze_reference_geometry and left_gaze_reference_geometry.exists()
             else None
         )
-    
+
     @property
     def right_gaze_reference_geometry(self) -> Path | None:
         right_gaze_reference_geometry = self.gaze_kinematics / "right_gaze_reference_geometry.json" if self.gaze_kinematics else None
@@ -649,7 +649,7 @@ class RecordingFolder(BaseModel):
             if toy_resampled_trajectories and toy_resampled_trajectories.exists()
             else None
         )
-    
+
     @property
     def display_videos(self) -> Path | None:
         display_videos = self.folder_path / "display_videos"
@@ -658,7 +658,7 @@ class RecordingFolder(BaseModel):
             if display_videos.exists()
             else None
         )
-    
+
     @property
     def left_eye_display_video(self) -> Path | None:
         left_eye_display_video = self.display_videos / "left_eye_resampled.mp4" if self.display_videos else None
@@ -667,7 +667,7 @@ class RecordingFolder(BaseModel):
             if left_eye_display_video and left_eye_display_video.exists()
             else None
         )
-    
+
     @property
     def right_eye_display_video(self) -> Path | None:
         right_eye_display_video = self.display_videos / "right_eye_resampled.mp4" if self.display_videos else None
@@ -676,7 +676,7 @@ class RecordingFolder(BaseModel):
             if right_eye_display_video and right_eye_display_video.exists()
             else None
         )
-    
+
     @property
     def topdown_mocap_display_video(self) -> Path | None:
         topdown_display_video = self.display_videos / "top_down_mocap_resampled.mp4" if self.display_videos else None
@@ -700,7 +700,7 @@ class RecordingFolder(BaseModel):
                 f"Could not find synchronized video for {video_name} in {self.mocap_synchronized_videos}"
             )
         return synchronized_video
-    
+
     def get_annotated_video_by_name(self, video_name: str) -> Path:
         annotated_video = (
             self.head_body_annotated_videos.glob(video_name + "*.mp4")
@@ -713,7 +713,7 @@ class RecordingFolder(BaseModel):
                 f"Could not find annotated video for {video_name} in {self.head_body_annotated_videos}"
             )
         return annotated_video
-    
+
     def get_timestamp_by_name(self, video_name: str) -> Path:
         timestamp = (
             self.mocap_synchronized_videos.glob(video_name + "*_utc*.npy")
@@ -739,7 +739,7 @@ class RecordingFolder(BaseModel):
         }.items():
             if path is None:
                 raise ValueError(f"{name} does not exist, synchronization failed")
-            
+
         for video in [
             BaslerCamera.TOPDOWN.value,
             BaslerCamera.SIDE_0.value,
@@ -755,7 +755,7 @@ class RecordingFolder(BaseModel):
                 self.get_timestamp_by_name(video)
             except ValueError:
                 raise ValueError(f"Could not find timestamp for {video} in {self.mocap_synchronized_videos}")
-            
+
     def is_synchronized(self) -> bool:
         try:
             self.check_synchronization()
@@ -778,7 +778,7 @@ class RecordingFolder(BaseModel):
         }.items():
             if path is None:
                 raise ValueError(f"{name} does not exist, dlc output failed")
-            
+
         if enforce_toy:
             for name, path in {
                 "toy_dlc_output_folder": self.toy_dlc_output,
@@ -786,7 +786,7 @@ class RecordingFolder(BaseModel):
             }.items():
                 if path is None:
                     raise ValueError(f"{name} does not exist, dlc output failed")
-        
+
         if enforce_annotated:
             for name, path in {
                 "left_eye_annotated_video": self.left_eye_annotated_video,
@@ -805,7 +805,7 @@ class RecordingFolder(BaseModel):
                     self.get_annotated_video_by_name(video)
                 except ValueError:
                     raise ValueError(f"Could not find annotated video for {video} in {self.head_body_annotated_videos}")
-                
+
     def is_dlc_processed(self, enforce_toy: bool = True, enforce_annotated: bool = True) -> bool:
         try:
             self.check_dlc_output(enforce_toy=enforce_toy, enforce_annotated=enforce_annotated)
@@ -816,7 +816,7 @@ class RecordingFolder(BaseModel):
     def check_calibration(self):
         if self.calibration_toml_path is None:
             raise ValueError("Calibration toml does not exist, calibration failed")
-        
+
     def is_calibrated(self) -> bool:
         try:
             self.check_calibration()
@@ -855,14 +855,14 @@ class RecordingFolder(BaseModel):
             }.items():
                 if path is None:
                     raise ValueError(f"{name} does not exist, triangulation failed")
-                
+
     def is_triangulated(self, enforce_toy: bool = True, enforce_annotated: bool = True) -> bool:
         try:
             self.check_triangulation(enforce_toy=enforce_toy, enforce_annotated=enforce_annotated)
             return True
         except ValueError:
             return False
-                
+
 
     def check_eye_postprocessing(self):
         for name, path in {
@@ -882,14 +882,14 @@ class RecordingFolder(BaseModel):
         }.items():
             if path is None:
                 raise ValueError(f"{name} does not exist, eye postprocessing failed")
-            
+
     def is_eye_postprocessed(self) -> bool:
         try:
             self.check_eye_postprocessing()
             return True
         except ValueError:
             return False
-        
+
 
     def check_skull_postprocessing(self, enforce_toy: bool = True, enforce_annotated: bool = True):
         try:
@@ -910,28 +910,28 @@ class RecordingFolder(BaseModel):
         }.items():
             if path is None:
                 raise ValueError(f"{name} does not exist, head solver failed")
-            
+
     def is_skull_postprocessed(self, enforce_toy: bool = True, enforce_annotated: bool = True) -> bool:
         try:
             self.check_skull_postprocessing(enforce_toy=enforce_toy, enforce_annotated=enforce_annotated)
             return True
         except ValueError:
             return False
-            
-    
+
+
     def check_gaze_postprocessing(self, enforce_toy: bool = True, enforce_annotated: bool = True):
         try:
             self.check_eye_postprocessing()
         except ValueError as e:
             print(f"eyes not postprocessed: {e}")
             raise ValueError("Eyes are not postprocessed, unable to check gaze postprocessing")
-        
+
         try:
             self.check_skull_postprocessing(enforce_toy=enforce_toy, enforce_annotated=enforce_annotated)
         except ValueError as e:
             print(f"skull not postprocessed: {e}")
             raise ValueError("skull not postprocessed, unable to check gaze postprocessing")
-        
+
         for name, path in {
             "skull_kinematics_folder": self.skull_kinematics,
             "skull_kinematics_csv": self.skull_kinematics_csv,
@@ -955,7 +955,7 @@ class RecordingFolder(BaseModel):
         }.items():
             if path is None:
                 raise ValueError(f"{name} does not exist, gaze postprocessing failed")
-            
+
     def is_gaze_postprocessed(self, enforce_toy: bool = True, enforce_annotated: bool = True) -> bool:
         try:
             self.check_gaze_postprocessing(enforce_toy=enforce_toy, enforce_annotated=enforce_annotated)
