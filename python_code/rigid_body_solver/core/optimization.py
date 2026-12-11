@@ -25,7 +25,7 @@ class OptimizationConfig(BaseModel):
     lambda_data: float
     lambda_rot_smooth: float
     lambda_trans_smooth: float
-    function_tolerance: float = 1e-9
+    function_tolerance: float = 1e-6
     gradient_tolerance: float = 1e-11
     parameter_tolerance: float = 1e-10
 

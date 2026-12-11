@@ -6,9 +6,9 @@ from python_code.utilities.folder_utilities.recording_folder import RecordingFol
 def relative_angle(
     q1: NDArray[np.float64],
     q2: NDArray[np.float64]
-) -> np.float64:
+) -> NDArray[np.float64]:
     # quaternions are normalized before this, so we don't need to divide by magnitudes
-    dot = np.abs(np.dot(q1, q2))
+    dot = np.abs(np.sum(q1*q2, axis=-1))
     dot = np.clip(dot, 0, 1) # ensure arccos gets a valid input
     return 2 * np.arccos(dot)
 
@@ -32,7 +32,7 @@ if __name__ == "__main__":
     mad = np.median(np.abs(discrepancy - med))
     std = mad * 1.4826  # this scales MAD to the standard deviation for normal distributions
     multiplier = 5  # set our cutoff to this many standard deviations
-    jump_frames = np.where(discrepancy > med + (multiplier * mad))[0] + 1
+    jump_frames = np.where(discrepancy > med + (multiplier * std))[0] + 1
     # +1 aligns the frames with the original frame number
 
-    print(f"number of jump frames for recording {recording.name} is {jump_frames.shape[0]}")
+    print(f"number of jump frames for recording {recording.recording_name} is {jump_frames.shape[0]}")
