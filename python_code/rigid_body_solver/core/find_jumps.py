@@ -7,8 +7,10 @@ from python_code.utilities.folder_utilities.recording_folder import RecordingFol
 def relative_angle(
     q1: NDArray[np.float64],
     q2: NDArray[np.float64]
-) -> float_64:
+) -> np.float64:
+    # quaternions are normalized before this, so we don't need to divide by magnitudes
     dot = np.abs(np.dot(q1, q2))
+    dot = np.clip(dot, 0, 1) # ensure arccos gets a valid input
     return 2 * np.arccos(dot)
 
 
@@ -20,3 +22,16 @@ if __name__ == "__main__":
     )
 
     quaternions = skull.quaternions_wxyz
+
+    # compute quaternioln angles, vectorized
+    q_prev_to_q_current = angle_between(q[1:-1], q[:-2])
+    q_current_to_q_next = angle_between(q[1:-1], q[2:])
+    q_prev_to_q_next = angle_between(q[:-2], q[2:])
+
+    discrepancy = q_prev_to_q_current + q_current_to_q_next - q_prev_to_q_next
+    med = np.median(discrepancy)
+    mad = np.median(np.abs(discrepancy - med)) * 1.4826
+    multiplier = 5
+    jump_frames = np.where(discrepancy > med + (multiplier * mad))[0] + 1
+
+    print(f"number of jump frames for recording {recording.name} is {jump_frames}")
