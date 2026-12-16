@@ -1,5 +1,7 @@
 import numpy as np
 from numpy.typing import NDArray
+import matplotlib.pyplot as plt
+
 from python_code.kinematics_core.rigid_body_kinematics_model import RigidBodyKinematics
 from python_code.utilities.folder_utilities.recording_folder import RecordingFolder
 
@@ -14,7 +16,7 @@ def relative_angle(
 
 
 if __name__ == "__main__":
-    recording = RecordingFolder.from_folder_path("")
+    recording = RecordingFolder.from_folder_path("/Users/philipqueen/session_2026-03-13_ferret_403_P46_E4/full_recording/")
     skull = RigidBodyKinematics.load_from_disk(
         kinematics_csv_path=recording.mocap_solver_output / "skull_kinematics.csv",
         reference_geometry_json_path=recording.mocap_solver_output / "skull_reference_geometry.json"
@@ -28,11 +30,27 @@ if __name__ == "__main__":
     q_prev_to_q_next = relative_angle(quaternions[:-2], quaternions[2:])
 
     discrepancy = q_prev_to_q_current + q_current_to_q_next - q_prev_to_q_next
-    med = np.median(discrepancy)
-    mad = np.median(np.abs(discrepancy - med))
-    std = mad * 1.4826  # this scales MAD to the standard deviation for normal distributions
-    multiplier = 5  # set our cutoff to this many standard deviations
-    jump_frames = np.where(discrepancy > med + (multiplier * std))[0] + 1
-    # +1 aligns the frames with the original frame number
+    total_frames = quaternions.shape[0] - 2  # -2 since first and last frame are dropped
+    thresholds_deg = [5, 10, 20]
+    jump_frames_count = {}
+    for threshold in thresholds_deg:
+        jump_frames = np.where(discrepancy > np.radians(threshold))[0] + 1
+        # +1 aligns the frames with the original frame number
+        jump_frames_count[threshold] = jump_frames.shape[0]
 
-    print(f"number of jump frames for recording {recording.recording_name} is {jump_frames.shape[0]}")
+    print(f"Jump report for recording: {recording.recording_name}")
+    for threshold, frame_count in jump_frames_count.items():
+        print(f"Using threshold of {threshold} degrees of discrepancy")
+        print(f"\tNumber of jumps: {frame_count}")
+        print(f"\tPercent of frames with jumps: {(frame_count / (total_frames)*100):0.4f}%")
+
+    frame_numbers = np.arange(0, total_frames)
+    fig, ax = plt.subplots(figsize=(14, 5))
+    ax.plot(frame_numbers, np.degrees(discrepancy), label="discrepancy")
+    for threshold, color in zip(thresholds_deg, ["green", "blue", "red"]):
+        ax.axhline(threshold, color=color, label=f"{threshold} degrees")
+    ax.set_xlabel("Frame")
+    ax.set_ylabel("Discrepancy (degrees)")
+    ax.set_title("Rotation jump discrepancy: Baseline")
+    ax.legend()
+    plt.savefig("baseline_discrepancy.png")
