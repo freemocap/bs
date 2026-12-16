@@ -130,66 +130,51 @@ def compute_gaze_quaternions(
     Compute quaternions that rotate [0, 0, 1] to each gaze direction.
 
     The eye frame has gaze along +Z (north pole), so at rest the gaze vector is [0, 0, 1].
-    This function computes the quaternion that rotates from rest to the actual gaze.
+    This function computes the shortest-arc quaternion that rotates from rest to the
+    actual gaze, i.e. the rotation with no twist about the axis between the two vectors.
 
-    Uses the half-angle formula for rotation between two vectors:
-        q = [cos(θ/2), sin(θ/2) * axis]
-    where axis = normalize(source × target) and θ = angle between vectors.
+    For unit vectors a and b, the shortest-arc rotation is:
+        q = normalize([1 + a·b, a × b])
+    which equals [cos(θ/2), sin(θ/2) * axis] with axis = normalize(a × b). Here
+    1 + a·b = 2cos²(θ/2) and |a × b| = sin(θ) = 2sin(θ/2)cos(θ/2), so both parts
+    share the factor 2cos(θ/2), which the normalization removes.
 
-    For source = [0, 0, 1]:
-        axis = normalize([0, 0, 1] × target) = normalize([-target_y, target_x, 0])
-        cos(θ) = target_z
+    For a = [0, 0, 1] and b = gaze = [g_x, g_y, g_z]:
+        a · b = g_z
+        a × b = [-g_y, g_x, 0]
+        q = normalize([1 + g_z, -g_y, g_x, 0])
+
+    Unlike the axis-angle form, this needs no special case near θ = 0. It is singular
+    only at θ = 180° (gaze pointing straight back), where the rotation axis is undefined;
+    that is not physically possible for an eye, so it raises instead.
 
     Args:
         gaze_directions: (N, 3) array of unit gaze vectors
 
     Returns:
         (N, 4) array of quaternions [w, x, y, z]
+
+    Raises:
+        ValueError: if any gaze direction is (nearly) anti-parallel to [0, 0, 1]
     """
-    n = len(gaze_directions)
-    cos_theta = gaze_directions[:, 2]  # dot product with [0, 0, 1]
-    quaternions = np.zeros((n, 4), dtype=np.float64)
+    one_plus_cos = 1.0 + gaze_directions[:, 2]
 
-    # Case 1: Nearly parallel (cos_theta > 0.999999) -> identity quaternion
-    parallel_mask = cos_theta > 0.999999
-    quaternions[parallel_mask, 0] = 1.0
+    antiparallel = one_plus_cos < 1e-9  # within ~0.003° of 180°
+    if np.any(antiparallel):
+        bad = np.flatnonzero(antiparallel)
+        raise ValueError(
+            f"{len(bad)} gaze direction(s) point (nearly) opposite to rest gaze [0, 0, 1] "
+            f"(first at index {bad[0]}: {gaze_directions[bad[0]]}); the rotation from rest "
+            "is undefined. This indicates bad eye-frame calibration or pupil tracking."
+        )
 
-    # Case 2: Nearly anti-parallel -> 180° rotation around X or Y axis
-    antiparallel_mask = cos_theta < -0.999999
-    quaternions[antiparallel_mask, 0] = 0.0
-    quaternions[antiparallel_mask, 1] = 1.0  # Rotate 180° around X
-
-    # Case 3: General case
-    general_mask = ~parallel_mask & ~antiparallel_mask
-
-    if np.any(general_mask):
-        gaze_gen = gaze_directions[general_mask]
-        cos_gen = cos_theta[general_mask]
-
-        # Cross product: [0, 0, 1] × gaze = [-gaze_y, gaze_x, 0]
-        axis_x = -gaze_gen[:, 1]
-        axis_y = gaze_gen[:, 0]
-
-        # sin(θ) = |[0,0,1] × gaze| = sqrt(gx² + gy²)
-        sin_theta = np.sqrt(axis_x ** 2 + axis_y ** 2)
-
-        # Half-angle formulas
-        cos_half = np.sqrt((1.0 + cos_gen) / 2.0)
-        sin_half = np.sqrt((1.0 - cos_gen) / 2.0)
-
-        # Quaternion components
-        scale = np.where(sin_theta > 1e-10, sin_half / sin_theta, 0.0)
-
-        quaternions[general_mask, 0] = cos_half
-        quaternions[general_mask, 1] = axis_x * scale
-        quaternions[general_mask, 2] = axis_y * scale
-        quaternions[general_mask, 3] = 0.0  # axis_z is always 0
-
-    # Normalize
-    norms = np.linalg.norm(quaternions, axis=1, keepdims=True)
-    quaternions = quaternions / np.maximum(norms, 1e-10)
-
-    return quaternions
+    quaternions = np.column_stack([
+        one_plus_cos,
+        -gaze_directions[:, 1],
+        gaze_directions[:, 0],
+        np.zeros(len(gaze_directions)),  # listings law, assume zero torsion
+    ])
+    return quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True)
 
 
 def compute_camera_to_eye_rotation(
