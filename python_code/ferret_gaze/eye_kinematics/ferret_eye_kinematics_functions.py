@@ -356,11 +356,11 @@ def get_camera_centered_positions(
                 "resulting eye/gaze geometry for this recording should be treated with suspicion. "
                 "Check the raw DLC output for this recording."
             )
-
-    mean_tear_duct_px = np.median(tear_duct_px[valid_frames], axis=0)
-    mean_outer_eye_px = np.median(outer_eye_px[valid_frames], axis=0)
-    eye_center_px = (mean_tear_duct_px + mean_outer_eye_px) / 2.0
-    tear_duct_to_eye_outer_px = np.linalg.norm(mean_outer_eye_px - mean_tear_duct_px)
+    
+    median_tear_duct_px = np.median(tear_duct_px[valid_frames], axis=0)
+    median_outer_eye_px = np.median(outer_eye_px[valid_frames], axis=0)
+    eye_center_px = (median_tear_duct_px + median_outer_eye_px) / 2.0
+    tear_duct_to_eye_outer_px = np.linalg.norm(median_outer_eye_px - median_tear_duct_px)
 
     # Convert pixels to mm: Use width and eye radius from 3d scans
     # px_to_mm_scale has units mm/px, so we need: physical_distance_mm / pixel_distance_px
@@ -414,7 +414,7 @@ def get_camera_centered_positions(
     )
 
     eye_centers_cam = np.zeros((n_frames, 3), dtype=np.float64)
-    eye_centers_cam[:, 2] = eye_camera_distance_mm
+    eye_centers_cam[:, 2] = eye_camera_distance_mm  # assumes camera distance is rigid (should be mostly true)
 
     gaze_directions_cam = pupil_centers_cam - eye_centers_cam
     gaze_norms = np.linalg.norm(gaze_directions_cam, axis=1, keepdims=True)
