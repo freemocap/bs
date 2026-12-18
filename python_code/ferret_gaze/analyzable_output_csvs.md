@@ -85,12 +85,14 @@ Eye orientation and pupil tracking data. **Coordinates are in the eye camera fra
 
 World-space gaze — the combination of skull motion and eye rotation. Use these files (not the eye kinematics files) when you want to know where the ferret is actually looking in the room.
 
-All trajectories are in **world coordinates** (see the world-frame caveat above — these axes are calibration-defined, not anatomically fixed). The `_local` trajectories use the same eye-frame convention as the eye kinematics files above (+Z = gaze direction, +Y = up, +X = subject's left), now expressed as a local frame riding on the world-space gaze orientation.
+All trajectories are in **world coordinates** (see the world-frame caveat above — these axes are calibration-defined, not anatomically fixed). The `_local` trajectories use the same eye-frame convention as the eye kinematics files above (+Z = optical axis, +Y = up, +X = subject's left), now expressed as a local frame riding on the world-space eyeball orientation.
+
+**Optical vs visual axis.** `orientation` is the eyeball's own orientation, so its +Z is the **optical** axis. Ferrets see best along a **visual** axis (area centralis) offset from the optical axis by angle kappa. Here it is modeled as a fixed direction in the eye frame: **45° toward the nose and 4° down** from +Z (`KAPPA_NASAL_DEG`, `KAPPA_ELEVATION_DEG` in `calculate_gaze/calculate_ferret_gaze.py`; published estimates vary). At rest that is about ±4.7° azimuth and 26.7° elevation in the skull frame, against 47.5°/45° for the optical axis. **Gaze outputs (`keypoint__gaze_target`, `gaze_angle`) follow the visual axis**; `keypoint__optical_axis_target` and `optical_axis_angle` follow the optical axis. The visual axis direction is saved as the `gaze_target` keypoint in `{side}_gaze_reference_geometry.json`. Because it is a fixed offset in the eye frame, the angular velocity/acceleration rows are the same for both axes.
 
 | trajectory | components | units | meaning |
 |---|---|---|---|
 | `position` | x, y, z | mm | Eye center position in world space (moves with the skull) |
-| `orientation` | w, x, y, z | quaternion | World-space rotation representing the eye pointing direction |
+| `orientation` | w, x, y, z | quaternion | World-space eyeball orientation (+Z = optical axis) |
 | `linear_velocity` | x, y, z | mm_s | Velocity of the eye center in world space |
 | `linear_acceleration` | x, y, z | mm_s2 | Acceleration of the eye center in world space |
 | `angular_velocity_global` | roll, pitch, yaw | rad_s | Gaze angular velocity in world frame |
@@ -98,9 +100,11 @@ All trajectories are in **world coordinates** (see the world-frame caveat above 
 | `angular_acceleration_global` | roll, pitch, yaw | rad_s2 | Gaze angular acceleration in world frame |
 | `angular_acceleration_local` | roll, pitch, yaw | rad_s2 | Gaze angular acceleration in eye frame |
 | `keypoint__eyeball_center` | x, y, z | mm | Eyeball center position in world space |
-| `keypoint__gaze_target` | x, y, z | mm | World-space point the eye is directed toward |
+| `keypoint__gaze_target` | x, y, z | mm | World-space point 100 mm along the **visual axis** (where the eye is looking) |
+| `keypoint__optical_axis_target` | x, y, z | mm | World-space point 100 mm along the optical axis |
 | `keypoint__pupil_center` | x, y, z | mm | Canonical/idealized pupil center (fixed rest-frame point rotated by orientation), projected into world space |
-| `gaze_angle` | horizontal, vertical | degrees | Gaze direction as spherical angles: horizontal (positive = right), vertical (positive = up) |
+| `gaze_angle` | horizontal, vertical | degrees | Visual-axis gaze direction as spherical angles: horizontal (positive = right), vertical (positive = up) |
+| `optical_axis_angle` | horizontal, vertical | degrees | Same angles for the optical axis |
 | `tracked_pupil__pupil_center` | x, y, z | mm | Actual tracked pupil center (real per-frame detection, not idealized geometry), projected into world space. **Parquet only, not in the CSV.** |
 | `tracked_pupil__p1` ... `tracked_pupil__p8` | x, y, z | mm | Actual tracked pupil boundary points (8 points), projected into world space. **Parquet only, not in the CSV.** |
 

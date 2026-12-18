@@ -622,11 +622,13 @@ def load_gaze_kinematics(
     # Load as rigid body first
     rb_data = load_rigid_body_kinematics(kinematics_csv_path, reference_geometry_json_path)
 
-    # Extract gaze_target trajectory if present
+    # Extract gaze_target trajectory if present. gaze_target lies along the VISUAL
+    # axis (optical axis rotated by angle kappa); optical_axis_target lies along +Z.
     if "gaze_target" in rb_data.keypoint_trajectories_mm:
         gaze_target_mm = rb_data.keypoint_trajectories_mm["gaze_target"]
     else:
         # Compute gaze target as 100mm along +Z in gaze frame
+        # NOTE: +Z is the optical axis, not the visual axis; unreachable due to the raise below
         raise RuntimeError("gaze_target not found in keypoints, computing from orientation")
         gaze_target_mm = np.zeros((rb_data.num_frames, 3), dtype=np.float64)
         for f in range(rb_data.num_frames):

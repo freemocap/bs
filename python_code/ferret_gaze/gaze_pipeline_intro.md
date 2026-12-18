@@ -73,7 +73,7 @@
   - Computed from measured ferret skull anatomy
   - Eyes are oriented 47.5° from skull +X (nose) in the horizontal plane and 45° above horizontal
   - Module constants `EYE_AZIMUTH_DEG` (47.5°) and `EYE_ELEVATION_DEG` (45.0°) in `calculate_ferret_gaze.py`
-  - Gaze direction (eye +Z in skull frame):
+  - Optical axis direction (eye +Z in skull frame):
     - Right eye ≈ [0.478, -0.521, 0.707]
     - Left eye  ≈ [0.478,  0.521, 0.707]
   - Up direction (eye +Y) derived via Gram-Schmidt from skull +Z
@@ -84,6 +84,16 @@
 - Compute world orientation of eye
   - `q_gaze_world = q_skull * q_eye_to_skull * q_eye`
 - Norm everything
+
+- Visual axis (angle kappa)
+  - The quaternion above is the eyeball frame, so its +Z is the **optical** axis
+  - Ferrets see best along a **visual** axis offset from the optical axis. It is modeled as a fixed direction in the eye frame:
+    `v = [nasal_sign·cos(el)·sin(az), sin(el), cos(el)·cos(az)]`, with `nasal_sign` = -1 for the left eye and +1 for the right
+  - Module constants `KAPPA_NASAL_DEG` (45°) and `KAPPA_ELEVATION_DEG` (-4°) in `calculate_ferret_gaze.py`; published estimates vary
+  - At rest this puts the visual axis at about ±4.7° azimuth and 26.7° elevation in the skull frame (the optical axis is at 47.5°/45°)
+  - Stored in the gaze reference geometry: `gaze_target` = 100 mm along the visual axis, `optical_axis_target` = 100 mm along +Z
+  - Gaze outputs (`gaze_target`, `gaze_angle`, `FerretGazeKinematics.gaze_directions`) follow the visual axis; `optical_axis_target`, `optical_axis_angle` and `.optical_axis_directions` follow the optical axis
+  - The eyeball is not re-rotated: `orientation`, angular velocity/acceleration, eye kinematics and the tracked pupil projection are unchanged
 
 ## Potential Changes
 - Maybe add rotation correction to ensure eye center → CR vector points at camera?
