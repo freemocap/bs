@@ -317,7 +317,7 @@ class TimestampSynchronize:
 
 
 if __name__ == "__main__":
-    folder_path = Path("/home/scholl-lab/ferret_recordings/session_2026-05-04_error_measurements/calibration")
+    folder_path = Path("/home/scholl-lab/ferret_recordings/session_2026-12-12_ferret_041_E17_gratings_midsf/base_data/raw_videos")
 
     timestamp_synchronize = TimestampSynchronize(folder_path, flip_videos=False)
     # timestamp_synchronize.setup()
