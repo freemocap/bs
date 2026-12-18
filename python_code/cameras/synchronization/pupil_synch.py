@@ -618,7 +618,7 @@ class PupilSynchronize:
 
 if __name__ == "__main__":
     folder_path = Path(
-        "/home/scholl-lab/recordings/session_2025-07-11/ferret_757_EyeCameras_P43_E15__1/"
+        "/home/scholl-lab/ferret_recordings/session_2026-12-12_ferret_041_E17_gratings_midsf/base_data"
     )
     pupil_synchronize = PupilSynchronize(folder_path)
 
